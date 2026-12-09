@@ -1,26 +1,40 @@
-// Canonical-Enscribe serializer for `enscribe lift`.
+// The Enscribe serializer: a lift tree (liftToCanonicalMdast) back to source, in one of
+// three registers.
 //
-// Walks the post-normalize mdast tree (from liftToCanonicalMdast) and emits
-// equivalent Enscribe source in canonical named-tag form. The output, re-parsed
-// and re-normalized, reproduces the same tree (round-trip fidelity) for common
-// documents; pathological edge cases (see the LIMITATIONS notes below) may need
-// manual cleanup.
+//   enscribe lift              → target 'canonical'  (named tags)
+//   enscribe lower             → target 'shorthand'  (sigils where a tag has one)
+//   enscribe lower --markdown  → target 'markdown'   (markdown idioms where one exists)
+//   the importers' --emd       → target 'canonical'
 //
-// Three deviations from "pure named tags", all forced by round-trip fidelity —
-// the named form of these would NOT re-parse to the same tree, so the canonical
-// form that DOES round-trip is used instead:
+// THE CONTRACT is the register round-trip law (notes/specs/lift-lower-round-trip.md):
+// rendering the output gives the same eHTML as rendering the source; the output is a
+// fixed point of itself; and re-parsing it adds no error node. The law is stated, and run
+// over every document in the repository, by test/register-roundtrip.test.js.
 //
-//   1. inline / display math → the `<$ … $>` / `<$$ … $$>` sigils, and inline
-//      code / code blocks → the `` <`…`> `` / `<``` … ```>` sigils. These tags'
-//      content is OPAQUE, but their canonical *names* (`inline-math`, `code-block`,
-//      …) are not registered as opaque content handlers (only the sigils are), so
-//      `<inline-math>x^2</inline-math>` re-parses as prose and loses the math.
-//      The sigils are the canonical Enscribe forms for these opaque elements.
-//   2. Lists re-emit as the canonical `<list>` / `<li>` open-marker construct
-//      (notes/specs/lists.md); the `markdown` target keeps the bare `- item` /
-//      `1. item` idiom.
-//   3. Markdown links de-lift to `<span>` during normalization (Enscribe has no
-//      markdown-link form); the span's literal text is preserved.
+// Where the law does not hold today is not hedged here. Every known break is an entry in
+// test/register-roundtrip.known-failures.js, with its class, where that class's root
+// lives and who owns the fix. Two classes have their root in this file and wait for
+// their own work: text is not escaped for markdown characters (escapeText), and a code
+// fence is a fixed three backticks (fence). The others are rooted in the parser, the gate
+// or the language. Nothing in this file compensates for any of them.
+//
+// How a node is written is read from the node, not from lists of tag names:
+//   - its attributes: one writer (attrs), bound by test to the tag-node factory;
+//   - its sigil: the cipher map (TAGNAME_TO_SIGIL);
+//   - raw-text content (a string): the sigil if the tag has one, else the long form;
+//   - parsed content: pipe form or long form, from its children and from where the tag sits;
+//   - a shorter form (a sigil, a markdown idiom): only when it reads back as the same node
+//     (round-trip law 6), and only in a register the document's strict mode reads.
+//
+// Not everything is written in named tags, even under 'canonical', because the named form
+// would not read back as the same node:
+//   1. A raw-text tag that has a sigil (math, code) is written in the sigil. The named
+//      forms (`<inline-math>…</inline-math>`) are not raw-text tags to the parser, so
+//      they read back as prose.
+//   2. What the gate leaves in markdown shape is written in markdown in every target: a
+//      fenced code block and a thematic break (`---`).
+// Lists are written as the canonical `<list>` / `<li>` construct (notes/specs/lists.md);
+// the 'markdown' target uses the `- item` / `1. item` idiom where it can hold the list.
 
 // Section tagnames derive from the interpreter's single source (#224), so the serializer
 // can never disagree with the parser/interpreter on the section ladder.
@@ -42,11 +56,10 @@ const SECTION_TAGS = new Set(SECTION_TAGNAMES);
 // Apparatus containers serialized as multi-line long form holding block children.
 const BLOCK_CONTAINER_TAGS = new Set(['data', 'config', 'meta', 'bibliography']);
 
-// Output register, set per-call (synchronous; no concurrency). Drives the
-// form-selection deviations of `enscribe lower`:
-//   'canonical' — pure named tags (the `lift` default; round-trip-faithful).
+// Output register, set per-call (synchronous; no concurrency):
+//   'canonical' — named tags (the `lift` default).
 //   'shorthand' — section sigils (`<# T #>`) where they exist; else canonical.
-//   'markdown'  — markdown heading / bold / italic / strike where they exist;
+//   'markdown'  — markdown heading / bold / italic / strike / list where they exist;
 //                 else shorthand/canonical (Enscribe-only elements stay).
 let TARGET = 'canonical';
 
@@ -393,6 +406,10 @@ function serializeListItem(item) {
   return out.join('\n');
 }
 
+// A markdown fenced code block, which the gate leaves in markdown shape. The fence is a
+// fixed three backticks, so code that itself holds a fence line ends early when written
+// back: registered class S9 (test/register-roundtrip.known-failures.js). This function
+// exists only until fenced code is normalized at the gate, and goes with that fix.
 function fence(lang, value) {
   return '```' + (lang ?? '') + '\n' + value + '\n```';
 }
@@ -473,11 +490,13 @@ function readsBackBare(value) {
  * neither — notes/specs/escape-rules-spec.md says so for `>` (line 16). That spec's own
  * example at line 203 writes `\<` inside tag content, which contradicts line 16 and is a
  * tag error today; this follows line 16 for both brackets. `|` inside tag content takes a
- * backslash. Markdown idiom characters
- * (`*`, `_`, `` ` ``, `$`, `[`, `#`) are left as-is: a text node that contains
- * them did NOT form a construct on the way in, so it usually re-parses
- * unchanged. (LIMITATION: a pathological case where re-emission re-forms a
- * construct may need manual cleanup — the documented best-effort boundary.)
+ * backslash.
+ *
+ * NOT DONE HERE: markdown-significant characters (`*`, `_`, `` ` ``, `$`, `[`, `#`, `&`, a
+ * list or heading marker at the start of a line) are written as they are. Text that
+ * holds them — because the author escaped them — reads back as markup. That is a known
+ * break of the round-trip law, registered as class S15 in
+ * test/register-roundtrip.known-failures.js and owned by the text-escaping slice.
  */
 function escapeText(text, inNamedContent) {
   const s = String(text).replace(/\\/g, '\\\\');
