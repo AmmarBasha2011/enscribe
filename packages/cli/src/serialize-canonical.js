@@ -116,7 +116,9 @@ function serializeBlock(node, previousSibling) {
     case 'paragraph':     return serializeInline(node.children ?? []);
     case 'text':          return escapeText(node.value ?? '', false); // stray top-level text
     case 'thematicBreak': return '---';
-    case 'blockquote':    return serializeBlockquote(node);
+    // A native blockquote is written by the tag writer, as the `<blockquote>` tag it reads
+    // back as: one rule for both, so lift is idempotent by construction.
+    case 'blockquote':    return serializeTag({ tagname: 'blockquote', content: node.children ?? [] }, /* block */ true);
     case 'list':          return serializeList(node, previousSibling);
     case 'code':          return fence(node.lang, node.value ?? '');  // native fenced code
     case 'enscribeTag':   return serializeTag(node, /* block */ true);
@@ -287,8 +289,8 @@ function opener(node) {
  * sigil form write through it, so no form can carry fewer attributes than another.
  * serialize-canonical.test.js binds it to the tag-node factory (defaultEnscribeTagAttrs):
  * a field added there must be written here, or be declared not an attribute there.
- * (A native mdast `list` or `blockquote` is not a tag node and has no attribute block;
- * listConstruct writes a list's arguments from the list node's own fields.)
+ * (A native mdast `list` is not a tag node and has no attribute block: listConstruct
+ * writes its arguments from the list node's own fields.)
  */
 function attrs(node) {
   const interior = ARGUMENT_INTERIORS.get(node.tagname);
@@ -334,17 +336,6 @@ function sigilForm(node, content, contentHoldsBarePipe = false) {
 }
 
 // ─── native mdast block helpers ──────────────────────────────────────────────
-
-function serializeBlockquote(node) {
-  // Serialize a native mdast blockquote exactly as a `<blockquote>` enscribeTag
-  // would (so lift is idempotent: the re-parsed long/pipe form lifts the same):
-  // single-paragraph content → pipe form; multi-block content → long form.
-  const children = node.children ?? [];
-  if (isPipeContent(children, true)) {
-    return `<blockquote | ${serializeInline(unwrapParagraph(children))}>`;
-  }
-  return `<blockquote>\n${serializeBlocks(children)}\n</blockquote>`;
-}
 
 function serializeList(node, previousSibling) {
   const args = listArgs(node);
@@ -421,18 +412,11 @@ function serializeListItem(item) {
     tail = children;
   }
   for (const block of tail) {
-    if (block.type === 'list') {
-      // A nested list, on its own lines — as the construct in every target. Inside a
-      // `<list>` a markdown item marker (`- x`) authors an item of that same list
-      // (lists.md: the three item markers are interchangeable), so the idiom cannot nest.
-      out.push(listConstruct(block));
-    } else if (block.type === 'paragraph') {
-      out.push(''); // blank line → a further paragraph of the same item
-      out.push(serializeInline(block.children ?? []));
-    } else {
-      out.push('');
-      out.push(serializeBlock(block));
-    }
+    // A nested list, on its own lines — as the construct in every target. Inside a
+    // `<list>` a markdown item marker (`- x`) authors an item of that same list
+    // (lists.md: the three item markers are interchangeable), so the idiom cannot nest.
+    if (block.type === 'list') out.push(listConstruct(block));
+    else out.push('', serializeBlock(block)); // blank line → a further block of the same item
   }
   return out.join('\n');
 }
