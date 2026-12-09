@@ -154,14 +154,16 @@ function serializeInline(nodes) {
 function serializeTag(node, block) {
   const tag = node.tagname;
 
-  // `lower --markdown`: the inline elements that have a markdown idiom. Only the
-  // plain (attribute-free) cases reduce; an id/class/kwarg has no markdown home,
-  // so those fall through to the canonical/shorthand named form.
+  // `lower --markdown`: the inline elements that have a markdown idiom — exactly the tags
+  // the gate reads each idiom as (`**x**` → <b>, `*x*` → <i>, `~~x~~` → <s>), so the idiom
+  // reads back as the tag it was written for. Only the plain (attribute-free) cases
+  // reduce; an id/class/kwarg has no markdown home, so those fall through to the
+  // canonical/shorthand named form.
   if (TARGET === 'markdown' && attrs(node) === '') {
     const inner = () => serializeInline(unwrapParagraph(node.content));
-    if (tag === 'b' || tag === 'strong') return `**${inner()}**`;
-    if (tag === 'i' || tag === 'em')     return `*${inner()}*`;
-    if (tag === 's' || tag === 'del')    return `~~${inner()}~~`;
+    if (tag === 'b') return `**${inner()}**`;
+    if (tag === 'i') return `*${inner()}*`;
+    if (tag === 's') return `~~${inner()}~~`;
   }
 
   // Raw-text content. The node itself says so — its content is a string, not parsed
