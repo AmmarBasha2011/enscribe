@@ -9,19 +9,20 @@ import { defaultEnscribeTagAttrs } from '@enscribejs/enscribe/interpreter/lib/de
 import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
 import { parseCiteInterior } from '@enscribejs/enscribe/interpreter/lib/cite-items';
 import { makeTag } from '@enscribejs/enscribe/core/tag';
-import { serializeCanonical } from '../src/serialize-canonical.js';
+// The targets are the serializer's own list: a target added there is tested here.
+import { serializeCanonical, SERIALIZER_TARGETS as TARGETS } from '../src/serialize-canonical.js';
 
-const TARGETS = ['canonical', 'shorthand', 'markdown'];
+/** Every node of a tree, in document order — through `children` and parsed tag `content`. */
+function* nodesOf(node) {
+  if (!node || typeof node !== 'object') return;
+  yield node;
+  for (const key of ['children', 'content']) if (Array.isArray(node[key])) for (const child of node[key]) yield* nodesOf(child);
+}
+const isTag = (node) => node.type === 'enscribeTag';
+const isError = (node) => node.type === 'enscribeTagError' || node.type === 'enscribeParseError';
 
 /** The first enscribeTag named `tagname` in a lift tree (document order). */
-function findTag(node, tagname) {
-  if (!node || typeof node !== 'object') return null;
-  if (node.type === 'enscribeTag' && node.tagname === tagname) return node;
-  for (const key of ['children', 'content']) {
-    if (Array.isArray(node[key])) for (const child of node[key]) { const hit = findTag(child, tagname); if (hit) return hit; }
-  }
-  return null;
-}
+const findTag = (tree, tagname) => [...nodesOf(tree)].find((node) => isTag(node) && node.tagname === tagname) ?? null;
 
 // ── Attributes: every field of a tag node survives every form ────────────────────────────
 //
@@ -174,14 +175,17 @@ function citeInteriorsSurvive() {
     const cite = findTag(liftToCanonicalMdast(source), 'cite');
     return parseCiteInterior(cite.rawArgs).items.map((item) => [item.key, item.label, item.locator]);
   };
+  // The node the importers build (jats-import/index.js citeNode): the factory's tag with
+  // the keys in the @ref channel, null content, and no `rawArgs` field at all.
+  const importerCite = { ...makeTag('cite'), atRefs: ['a', 'b'], content: null };
+  assert.ok(!('rawArgs' in importerCite), 'an importer-built cite has no verbatim interior (the premise of this test)');
+  const imported = { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'See ' }, importerCite, { type: 'text', value: '.' }] }] };
   for (const target of TARGETS) {
     const parsed = 'See <cite see @a, ch. 3; @b, pp. 10-12>.\n';
     const written = serializeCanonical(liftToCanonicalMdast(parsed), { target });
     assert.deepStrictEqual(keysRead(written), keysRead(parsed), `a parsed cite keeps its items after serializing to ${target}: ${JSON.stringify(written)}`);
 
-    const tree = liftToCanonicalMdast('See <cite @a>.\n');
-    Object.assign(findTag(tree, 'cite'), { rawArgs: '', atRefs: ['a', 'b'] }); // the importers' shape
-    const synthesized = serializeCanonical(tree, { target });
+    const synthesized = serializeCanonical(imported, { target });
     assert.deepStrictEqual(keysRead(synthesized).map(([key]) => key), ['a', 'b'],
       `an importer-built two-key cite reads back as two items after serializing to ${target}: ${JSON.stringify(synthesized)}`);
   }
@@ -261,12 +265,7 @@ function errorNodesKeepTheirSource() {
     '<aside | never closed\n\nand more text.\n',            // block: a pipe tag that never closes (source variant)
     '<article>\n\nBody text with no closing tag.\n',        // block: a long-form opener that never closes (tag-fields variant)
   ];
-  const errorNodes = (node, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (node.type === 'enscribeTagError' || node.type === 'enscribeParseError') out.push(node.source ?? node.content);
-    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => errorNodes(child, out));
-    return out;
-  };
+  const errorNodes = (tree) => [...nodesOf(tree)].filter(isError).map((node) => node.source ?? node.content);
   for (const source of sources) {
     const before = errorNodes(liftToCanonicalMdast(source));
     assert.ok(before.length > 0, `${JSON.stringify(source)} parses to an error node (the premise of this test)`);
@@ -283,20 +282,25 @@ function errorNodesKeepTheirSource() {
 // asked for, the output must still be read as the same tags by that same document. Checked
 // for every strict mode against every target.
 function everyTargetIsReadInEveryStrictMode() {
-  const tagnames = (node, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (node.type === 'enscribeTag') out.push(node.tagname);
-    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => tagnames(child, out));
-    return out;
-  };
+  // What a document holds, as far as this test compares it: each tag with its attributes
+  // and its raw content, and each list with its kind and length.
+  const shape = (tree) => [...nodesOf(tree)].filter((node) => isTag(node) || node.type === 'list').map((node) => (isTag(node)
+    ? { tag: node.tagname, ...attributeBlock(node), raw: typeof node.content === 'string' ? node.content : null }
+    : { list: node.ordered === true ? 'ordered' : 'bullet', items: node.children.length }));
   for (const mode of ['off', 'sigil', 'canonical']) {
-    const source = `<config strict-mode=${mode} />\n\n<section #s1 | A title>\n\nSome <b | bold> and <i | italic> text.\n\n<sub-section | Deeper>\n\nMore.\n`;
-    const before = tagnames(liftToCanonicalMdast(source));
-    assert.ok(before.includes('section') && before.includes('b'), `the strict-mode=${mode} sample parses to its tags (the premise of this test)`);
+    // A raw-content sigil is in the sample where the mode reads sigils at all.
+    const math = mode === 'canonical' ? '' : ', and <$ a^2 | b $> too';
+    const source = `<config strict-mode=${mode} />\n\n<section #s1 .wide | A title>\n\nSome <b | bold> and <i | italic> text${math}.\n\n` +
+      '<sub-section | Deeper>\n\n<list ordered>\n<li> one\n<li> two\n</list>\n\n<list>\n<li> three\n</list>\n';
+    const before = shape(liftToCanonicalMdast(source));
+    const tags = before.map((entry) => entry.tag ?? 'list');
+    for (const expected of ['section', 'sub-section', 'b', 'i', 'list', ...(math ? ['inline-math'] : [])]) {
+      assert.ok(tags.includes(expected), `the strict-mode=${mode} sample parses to a ${expected} (the premise of this test): ${JSON.stringify(tags)}`);
+    }
     for (const target of TARGETS) {
       const written = serializeCanonical(liftToCanonicalMdast(source), { target });
-      assert.deepStrictEqual(tagnames(liftToCanonicalMdast(written)), before,
-        `a strict-mode=${mode} document still reads its own ${target} output as the same tags: ${JSON.stringify(written)}`);
+      assert.deepStrictEqual(shape(liftToCanonicalMdast(written)), before,
+        `a strict-mode=${mode} document still reads its own ${target} output as the same tags and lists: ${JSON.stringify(written)}`);
     }
   }
 }
@@ -309,6 +313,7 @@ function everyTargetIsReadInEveryStrictMode() {
 // same text. Under the markdown target this is the idiom's limit (round-trip law 6); under
 // the other two it is the `<list>` form itself.
 function listsSurviveWhateverTheyCarry() {
+  // (Its own recursion, not nodesOf: it needs each list's nesting depth.)
   const ownText = (node) => (node.type === 'list' ? '' : node.type === 'text' ? node.value : (node.children ?? []).map(ownText).join(''));
   const signature = (node, depth = 0, out = []) => {
     if (!node || typeof node !== 'object') return out;
@@ -375,12 +380,7 @@ function listsSurviveWhateverTheyCarry() {
 // an escaped `|` for the attribute separator — a parser root, registered as class U8 with
 // its own fixture in the round-trip guard. The title sample below holds brackets only.)
 function bracketsAndPipesInTextSurvive() {
-  const text = (node, out = []) => {
-    if (!node || typeof node !== 'object') return out;
-    if (node.type === 'text') out.push(node.value);
-    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => text(child, out));
-    return out.join('');
-  };
+  const text = (tree) => [...nodesOf(tree)].filter((node) => node.type === 'text').map((node) => node.value).join('');
   const brackets = 'the tag &lt;aside&gt; holds 1 &lt; 2 &gt; 0';
   const prose = `${brackets} and a \\| b`;
   const sources = [
