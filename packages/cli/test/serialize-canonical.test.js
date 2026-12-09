@@ -1,0 +1,100 @@
+// Unit bindings for the canonical serializer (#477).
+//
+// The register round-trip guard (register-roundtrip.test.js) states the law over whole
+// documents. The tests here bind single mechanisms of the serializer to their one source,
+// so that source cannot grow without the serializer following.
+import assert from 'node:assert';
+import { liftToCanonicalMdast } from '@enscribejs/enscribe';
+import { defaultEnscribeTagAttrs } from '@enscribejs/enscribe/interpreter/lib/default-tag-attrs';
+import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
+import { serializeCanonical } from '../src/serialize-canonical.js';
+
+const TARGETS = ['canonical', 'shorthand', 'markdown'];
+
+/** The first enscribeTag named `tagname` in a lift tree (document order). */
+function findTag(node, tagname) {
+  if (!node || typeof node !== 'object') return null;
+  if (node.type === 'enscribeTag' && node.tagname === tagname) return node;
+  for (const key of ['children', 'content']) {
+    if (Array.isArray(node[key])) for (const child of node[key]) { const hit = findTag(child, tagname); if (hit) return hit; }
+  }
+  return null;
+}
+
+// ── Attributes: every field of a tag node survives every form ────────────────────────────
+//
+// `defaultEnscribeTagAttrs()` is the single statement of a tag node's attribute block. Each
+// of its fields is either an attribute the serializer writes (one sample below) or is named
+// in NOT_AN_ATTRIBUTE with the reason. A field added to the factory lands in neither list
+// and fails here — so a new field cannot be added without the serializer handling it or
+// this file saying why it need not.
+const ATTRIBUTE_SAMPLES = {
+  id:         '#key',
+  classes:    '.wide',
+  atRefs:     '@fig:one',
+  positional: 'python',
+  kwargs:     'width=50%',
+  booleans:   '-numbered',
+};
+const NOT_AN_ATTRIBUTE = {
+  rawArgs:     'the verbatim source text of the attributes above, kept for tags whose arguments are their own language (cite)',
+  selfClosing: 'the form the tag was written in (`<tag />`), not an attribute of it',
+};
+
+// Every form a tag can be written in, with ATTRS marking where its attributes go: the three
+// named forms, and the sigil form of every tag the cipher map gives a sigil.
+const NAMED_FORMS = [
+  { tagname: 'aside', source: '<aside ATTRS | Alpha bravo.>\n' },
+  { tagname: 'aside', source: '<aside ATTRS>\nAlpha bravo.\n\nCharlie delta.\n</aside>\n' },
+  { tagname: 'hr',    source: 'Alpha.\n\n<hr ATTRS />\n\nBravo.\n' },
+];
+const SIGIL_FORMS = Object.entries(TAGNAME_TO_SIGIL).map(([tagname, sigil]) => ({
+  tagname,
+  source: `Alpha.\n\n<${sigil} ATTRS | bravo ${sigil}>\n\nCharlie.\n`,
+}));
+
+const attributeBlock = (node) =>
+  Object.fromEntries(Object.keys(defaultEnscribeTagAttrs()).filter((f) => !(f in NOT_AN_ATTRIBUTE)).map((f) => [f, node[f]]));
+
+function attributeFieldsSurviveEveryForm() {
+  for (const field of Object.keys(defaultEnscribeTagAttrs())) {
+    assert.ok(field in ATTRIBUTE_SAMPLES || field in NOT_AN_ATTRIBUTE,
+      `tag-node field "${field}" is new: the serializer must write it (add a sample here) or this file must say why it is not an attribute`);
+  }
+  let checks = 0;
+  for (const [field, sample] of Object.entries(ATTRIBUTE_SAMPLES)) {
+    for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
+      const before = findTag(liftToCanonicalMdast(source.replace('ATTRS', sample)), tagname);
+      assert.ok(before, `sample source for <${tagname}> with ${sample} parses to a <${tagname}> node`);
+      for (const target of TARGETS) {
+        const written = serializeCanonical(liftToCanonicalMdast(source.replace('ATTRS', sample)), { target });
+        const after = findTag(liftToCanonicalMdast(written), tagname);
+        assert.ok(after, `<${tagname}> with ${sample} is still a <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
+        assert.deepStrictEqual(attributeBlock(after), attributeBlock(before),
+          `${field} (${sample}) on <${tagname}> survives serializing to ${target}: ${JSON.stringify(written)}`);
+        checks++;
+      }
+    }
+  }
+  return checks;
+}
+
+// A flag has a second home: the gate keeps some flags in `kwargs` as real booleans (a
+// structured child's `+corresponding`). It must come back as a flag, not as `name=true`.
+function flagKeptInKwargsSurvives() {
+  const source = '<meta>\n<author +corresponding | Ada Lovelace>\n</meta>\n\nAlpha.\n';
+  const before = findTag(liftToCanonicalMdast(source), 'author');
+  assert.strictEqual(before.kwargs.corresponding, true, 'the gate keeps +corresponding in kwargs as a boolean (the premise of this test)');
+  for (const target of TARGETS) {
+    const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+    const after = findTag(liftToCanonicalMdast(written), 'author');
+    assert.deepStrictEqual(attributeBlock(after), attributeBlock(before), `a boolean-valued kwarg survives serializing to ${target}: ${JSON.stringify(written)}`);
+  }
+}
+
+export function run_tests() {
+  const checks = attributeFieldsSurviveEveryForm();
+  console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
+  flagKeptInKwargsSurvives();
+  console.log('PASS: a flag the gate keeps in kwargs is written back as a flag');
+}

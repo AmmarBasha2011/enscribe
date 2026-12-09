@@ -22,9 +22,12 @@
 //   3. Markdown links de-lift to `<span>` during normalization (Enscribe has no
 //      markdown-link form); the span's literal text is preserved.
 
-// Section tagnames + their depths derive from the interpreter's single source (#224),
-// so the serializer can never disagree with the parser/interpreter on the section ladder.
-import { SECTION_TAGNAMES, SECTION_DEPTH_MAP } from '@enscribejs/enscribe/interpreter/lib/section-kinds';
+// Section tagnames derive from the interpreter's single source (#224), so the serializer
+// can never disagree with the parser/interpreter on the section ladder.
+import { SECTION_TAGNAMES } from '@enscribejs/enscribe/interpreter/lib/section-kinds';
+// A tag's sigil comes from the cipher map (DESIGN.md §"Lift and lower": its tagname → sigil
+// direction is this pass's). No sigil is spelled out by hand in this file.
+import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
 
 // Tags whose content is opaque and round-trips via their named long form
 // (these names ARE registered opaque handlers). Emitted verbatim, no escaping.
@@ -35,9 +38,8 @@ import { SECTION_TAGNAMES, SECTION_DEPTH_MAP } from '@enscribejs/enscribe/interp
 const OPAQUE_NAMED = new Set(['table', 'library', 'diagram', 'mermaid', 'abc', 'math', 'csv', 'tsv', 'matrix', 'cases', 'align', 'eqnarray']);
 
 // Structural section tags: title lives in `content`; body is a sibling. Derived from
-// the interpreter's SECTION_TAGNAMES / SECTION_DEPTH_MAP (a Map → plain object here).
+// the interpreter's SECTION_TAGNAMES.
 const SECTION_TAGS = new Set(SECTION_TAGNAMES);
-const SECTION_LEVEL = Object.fromEntries(SECTION_DEPTH_MAP);
 
 // Apparatus containers serialized as multi-line long form holding block children.
 const BLOCK_CONTAINER_TAGS = new Set(['data', 'config', 'meta', 'bibliography']);
@@ -135,7 +137,7 @@ function serializeTag(node, block) {
   // `lower --markdown`: the inline elements that have a markdown idiom. Only the
   // plain (attribute-free) cases reduce; an id/class/kwarg has no markdown home,
   // so those fall through to the canonical/shorthand named form.
-  if (TARGET === 'markdown' && !hasAttrs(node)) {
+  if (TARGET === 'markdown' && attrs(node) === '') {
     const inner = () => serializeInline(unwrapParagraph(node.content));
     if (tag === 'b' || tag === 'strong') return `**${inner()}**`;
     if (tag === 'i' || tag === 'em')     return `*${inner()}*`;
@@ -143,10 +145,16 @@ function serializeTag(node, block) {
   }
 
   // Opaque math / code → canonical sigil forms (see deviation 1 above).
-  if (tag === 'inline-math')  return wrapSigil('$',   node);
-  if (tag === 'display-math') return wrapSigil('$$',  node);
-  if (tag === 'inline-code')  return wrapBacktickSigil(node, false);
-  if (tag === 'code-block')   return wrapBacktickSigil(node, true);
+  if (tag in TAGNAME_TO_SIGIL && !SECTION_TAGS.has(tag)) {
+    const c = typeof node.content === 'string' ? node.content : '';
+    // Without attributes, a `|` in math content would be mis-read as the attrs/content
+    // separator, so fall back to the opaque markdown delimiter form, which has none.
+    if (attrs(node) === '' && c.includes('|')) {
+      if (tag === 'inline-math') return `$${c}$`;
+      if (tag === 'display-math') return `$$\n${c.trim()}\n$$`;
+    }
+    return sigilForm(node, c);
+  }
 
   // Apparatus / structural containers → multi-line long form holding blocks.
   if (BLOCK_CONTAINER_TAGS.has(tag) && Array.isArray(node.content)) {
@@ -171,12 +179,11 @@ function serializeTag(node, block) {
   if (SECTION_TAGS.has(tag)) {
     const title = serializeInline(unwrapParagraph(node.content));
     if (TARGET !== 'canonical') {
-      const h = '#'.repeat(SECTION_LEVEL[tag]);
-      const attrs = openerAttrs(node); // id/classes/kwargs, no tagname
-      // markdown heading only when there are no attributes to carry; otherwise
-      // the section sigil (which can hold an id) is the closest reduction.
-      if (TARGET === 'markdown' && !attrs) return `${h} ${title}`;
-      return attrs ? `<${h}${attrs} | ${title} ${h}>` : `<${h} ${title} ${h}>`;
+      // markdown heading only when there are no attributes to carry; otherwise the
+      // section sigil (which can hold them) is the closest reduction. The markdown
+      // heading marker is the section's sigil itself (`##` ↔ `<## … ##>`).
+      if (TARGET === 'markdown' && attrs(node) === '') return `${TAGNAME_TO_SIGIL[tag]} ${title}`;
+      return sigilForm(node, ` ${title} `);
     }
     return `${opener(node)} | ${title}>`;
   }
@@ -202,62 +209,44 @@ function serializeTag(node, block) {
   return `${opener(node)}>\n${serializeBlocks(content)}\n</${tag}>`;
 }
 
-/** Reconstruct the opening `<tagname …attrs` (no closing `>`), all attributes. */
+/** Reconstruct the opening `<tagname …attrs` (no closing `>`). */
 function opener(node) {
-  let s = '<' + node.tagname;
+  return '<' + node.tagname + attrs(node);
+}
+
+/**
+ * A tag's attributes as source: each one with its leading space, '' when there are none.
+ *
+ * This is THE statement of which node fields are attributes. The named opener and every
+ * sigil form write through it, so no form can carry fewer attributes than another.
+ * serialize-canonical.test.js binds it to the tag-node factory (defaultEnscribeTagAttrs):
+ * a field added there must be written here, or be declared not an attribute there.
+ */
+function attrs(node) {
+  let s = '';
   if (node.id) s += ' #' + node.id;
   for (const c of node.classes ?? []) s += ' .' + c;
   for (const r of node.atRefs ?? []) s += ' @' + r;
   for (const p of node.positional ?? []) s += ' ' + p;
-  for (const [k, v] of Object.entries(node.kwargs ?? {})) s += ` ${k}=${quoteKwarg(v)}`;
-  for (const [k, v] of Object.entries(node.booleans ?? {})) s += ` ${v === false ? '-' : '+'}${k}`;
+  for (const [k, v] of Object.entries(node.kwargs ?? {})) {
+    // The gate's second home for a flag: it keeps some flags in `kwargs` as real booleans
+    // (a structured child's `+corresponding`). Written as the flag it is — #477 finding F4.
+    s += typeof v === 'boolean' ? flag(k, v) : ` ${k}=${quoteKwarg(v)}`;
+  }
+  for (const [k, v] of Object.entries(node.booleans ?? {})) s += flag(k, v);
   return s;
 }
 
-/** Wrap opaque math content in its sigil; carry id/attrs via a pipe when present. */
-function wrapSigil(sig, node) {
-  const c = typeof node.content === 'string' ? node.content : '';
-  const attrs = openerAttrs(node);
-  // With attrs, the `|` is the intended attrs/content separator and a `|` inside
-  // the content is safe (only the first `|` separates).
-  if (attrs) return `<${sig}${attrs} |${c}${sig}>`;
-  // Without attrs, a `|` in the content would be mis-read as that separator, so
-  // fall back to the opaque markdown delimiter form, which has no separator.
-  if (c.includes('|')) return sig === '$' ? `$${c}$` : `$$\n${c.trim()}\n$$`;
-  return `<${sig}${c}${sig}>`;
-}
+const flag = (name, on) => ` ${on === false ? '-' : '+'}${name}`;
 
-/** Wrap opaque code content in the backtick sigil (` for inline, ``` for block). */
-function wrapBacktickSigil(node, block) {
-  const c = typeof node.content === 'string' ? node.content : '';
-  const fenceStr = block ? '```' : '`';
-  // language (block) is the first positional; id/classes carried via a pipe.
-  const lang = block ? (node.positional?.[0] ? ' ' + node.positional[0] : '') : '';
-  const attrs = openerAttrsNoPositional(node);
-  if (attrs) return `<${fenceStr}${lang}${attrs} |${c}${fenceStr}>`;
-  return `<${fenceStr}${lang}${c}${fenceStr}>`;
-}
-
-/** Attribute string (no leading tagname, no positional) for sigil openers. */
-function openerAttrs(node) {
-  let s = '';
-  if (node.id) s += ' #' + node.id;
-  for (const c of node.classes ?? []) s += ' .' + c;
-  for (const [k, v] of Object.entries(node.kwargs ?? {})) s += ` ${k}=${quoteKwarg(v)}`;
-  return s;
-}
-const openerAttrsNoPositional = openerAttrs;
-
-/** True when the node carries any attribute (id/class/atRef/positional/kwarg/bool). */
-function hasAttrs(node) {
-  return Boolean(
-    node.id ||
-    node.classes?.length ||
-    node.atRefs?.length ||
-    node.positional?.length ||
-    (node.kwargs && Object.keys(node.kwargs).length) ||
-    (node.booleans && Object.keys(node.booleans).length),
-  );
+/**
+ * The sigil spelling of a tag the cipher map has a sigil for: `<SIGIL attrs | content SIGIL>`.
+ * The `|` is written only when there are attributes to separate from the content.
+ */
+function sigilForm(node, content) {
+  const sigil = TAGNAME_TO_SIGIL[node.tagname];
+  const a = attrs(node);
+  return a ? `<${sigil}${a} |${content}${sigil}>` : `<${sigil}${content}${sigil}>`;
 }
 
 // ─── native mdast block helpers ──────────────────────────────────────────────
