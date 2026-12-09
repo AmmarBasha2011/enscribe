@@ -14,7 +14,6 @@
 //
 // CLASSES: where the root of each class lives, and who owns the fix.
 export const CLASSES = {
-  S8: { root: 'packages/cli/src/serialize-canonical.js — the target ignores the document\'s strict mode', owner: '#477 (this slice)' },
   S10: { root: 'packages/cli/src/serialize-canonical.js — the markdown list idiom is used for lists it cannot express', owner: '#477 (this slice)' },
   S13: { root: 'packages/cli/src/serialize-canonical.js escapeText() — < inside tag content is written \\<, which the tag finder does not read', owner: '#477 (this slice)' },
   S9: { root: 'packages/cli/src/serialize-canonical.js fence() — a fixed three-backtick fence; it exists only because fenced code is not normalized at the gate', owner: 'gate-native-blocks' },
@@ -40,7 +39,6 @@ export const KNOWN_FAILURES = {
   'packages/enscribe/test/fixtures/document-27-author-structured-interface.emd': { 'lift': ['U3'], 'lower': ['U3'] },
   'packages/enscribe/test/fixtures/document-30-csv-tsv-code-handlers.emd': { 'lift': ['S13', 'S15', 'U6'], 'lower': ['S13', 'S15', 'U6'], 'lower --markdown': ['S13', 'S15', 'U6'] },
   'packages/enscribe/test/fixtures/document-56-lists.emd': { 'lower --markdown': ['S10'] },
-  'packages/enscribe/test/fixtures/document-59-strict.emd': { 'lower': ['S8'], 'lower --markdown': ['S8'] },
   'packages/enscribe/test/fixtures/document-72-dataset-consumers.emd': { 'lift': ['S13', 'S15'], 'lower': ['S13', 'S15'], 'lower --markdown': ['S13', 'S15'] },
   'packages/enscribe/test/fixtures/document-73-code-block-indentation.emd': { 'lift': ['U6'], 'lower': ['U6'], 'lower --markdown': ['U6'] },
   'packages/enscribe/test/fixtures/sweep/swp-meta.emd': { 'lift': ['U5'], 'lower': ['U5'], 'lower --markdown': ['U5'] },

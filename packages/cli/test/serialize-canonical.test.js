@@ -219,6 +219,30 @@ function errorNodesKeepTheirSource() {
   }
 }
 
+// ── Strict mode: nothing is written in a register the document has switched off ──────────
+//
+// A document says which registers it reads (`<config strict-mode=…>`). Whatever target is
+// asked for, the output must still be read as the same tags by that same document. Checked
+// for every strict mode against every target.
+function everyTargetIsReadInEveryStrictMode() {
+  const tagnames = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'enscribeTag') out.push(node.tagname);
+    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => tagnames(child, out));
+    return out;
+  };
+  for (const mode of ['off', 'sigil', 'canonical']) {
+    const source = `<config strict-mode=${mode} />\n\n<section #s1 | A title>\n\nSome <b | bold> and <i | italic> text.\n\n<sub-section | Deeper>\n\nMore.\n`;
+    const before = tagnames(liftToCanonicalMdast(source));
+    assert.ok(before.includes('section') && before.includes('b'), `the strict-mode=${mode} sample parses to its tags (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.deepStrictEqual(tagnames(liftToCanonicalMdast(written)), before,
+        `a strict-mode=${mode} document still reads its own ${target} output as the same tags: ${JSON.stringify(written)}`);
+    }
+  }
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
@@ -234,4 +258,6 @@ export function run_tests() {
   console.log('PASS: a node type with no case leaves a visible marker (never dropped, never guessed at)');
   errorNodesKeepTheirSource();
   console.log('PASS: error nodes are written back as their source');
+  everyTargetIsReadInEveryStrictMode();
+  console.log('PASS: every target is written in a register the document reads (3 strict modes × 3 targets)');
 }

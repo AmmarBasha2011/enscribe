@@ -32,6 +32,8 @@ import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
 import { parse as parseTag } from '@enscribejs/enscribe/parser/generated/parser';
 // The <cite> interior grammar's own writer (see ARGUMENT_INTERIORS).
 import { citeArgsSource } from '@enscribejs/enscribe/interpreter/lib/cite-items';
+// The document's strict mode: which registers it reads (shortestRegisterRead).
+import { detectStrictMode } from '@enscribejs/enscribe';
 
 // Structural section tags: title lives in `content`; body is a sibling. Derived from
 // the interpreter's SECTION_TAGNAMES.
@@ -54,9 +56,28 @@ let TARGET = 'canonical';
  * @param {{ target?: 'canonical'|'shorthand'|'markdown' }} [opts]
  */
 export function serializeCanonical(tree, { target = 'canonical' } = {}) {
-  TARGET = target;
+  TARGET = shortestRegisterRead(target, detectStrictMode(tree));
   const body = serializeBlocks(tree.children ?? []);
   return body.replace(/\n+$/, '') + '\n';
+}
+
+// The targets, from the canonical register down to the shortest, and for each strict mode
+// the shortest one a document in that mode still reads. A strict mode is named for the
+// loosest register it interprets (strict-mode.md): `canonical` reads named tags only,
+// `sigil` reads sigils too, `off` reads everything.
+const TARGETS_LONGEST_FIRST = ['canonical', 'shorthand', 'markdown'];
+const SHORTEST_TARGET_READ = { canonical: 'canonical', sigil: 'shorthand', off: 'markdown' };
+
+/**
+ * The target to write: the one asked for, but no shorter than the document reads. A
+ * shorter form written into a document that has switched its register off would be
+ * literal text there — the laws hold regardless of strict mode
+ * (lift-lower-round-trip.md), so such a document keeps the longer form.
+ */
+function shortestRegisterRead(target, strictMode) {
+  const asked = TARGETS_LONGEST_FIRST.indexOf(target);
+  const read = TARGETS_LONGEST_FIRST.indexOf(SHORTEST_TARGET_READ[strictMode]);
+  return TARGETS_LONGEST_FIRST[Math.min(asked, read)];
 }
 
 /** Join block-level nodes with blank lines. */
