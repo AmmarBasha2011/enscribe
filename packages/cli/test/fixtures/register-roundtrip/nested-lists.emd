@@ -25,3 +25,25 @@ A paragraph between the lists.
 </list>
 <li> and goes on.
 </list>
+
+A numbered list, whose marker is wider than a bullet.
+
+<list ordered>
+<li> A numbered item
+<list>
+<li> holds a plain list
+<li> of two items
+</list>
+<li> A second item
+
+with a second paragraph of its own.
+<li> A third.
+</list>
+
+<list ordered start=9>
+<li> Item nine
+<li> Item ten, whose marker is wider again
+
+and which has a second paragraph too.
+<li> Item eleven.
+</list>

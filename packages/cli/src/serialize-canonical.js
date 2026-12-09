@@ -363,8 +363,10 @@ function serializeMarkdownList(node) {
   const items = (node.children ?? []).map((item) => {
     const marker = ordered ? `${start++}. ` : '- ';
     const body = serializeBlocks(item.children ?? []);
-    const lines = body.split('\n');
-    return marker + lines.map((l, i) => (i === 0 ? l : '  ' + l)).join('\n');
+    // A further line belongs to the item only when it is indented to where the item's
+    // text starts, which is the width of its marker (two for `- `, three for `1. `).
+    const indent = ' '.repeat(marker.length);
+    return marker + body.split('\n').map((l, i) => (i === 0 ? l : indent + l)).join('\n');
   });
   return items.join('\n');
 }

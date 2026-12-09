@@ -341,6 +341,12 @@ function listsSurviveWhateverTheyCarry() {
     'two nested lists in one item':       nested('', '<list>\n<li> inner a\n</list>\n<list>\n<li> inner b\n</list>\n'),
     'two nested lists in a marker list':  nested(' marker=square', '<list>\n<li> inner a\n</list>\n<list>\n<li> inner b\n</list>\n'),
     'three levels in a marker list':      nested(' marker=square', '<list>\n<li> inner a\n<list ordered>\n<li> deep\n</list>\n</list>\n'),
+    'nested in an ordered list':          nested(' ordered', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'nested in an ordered list from 10':  nested(' ordered start=10', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'reversed nested in an ordered list': nested(' ordered', '<list ordered reversed>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'a second paragraph in an item':      nested('', '\nmore of one\n'),
+    'a second paragraph, ordered':        nested(' ordered', '\nmore of one\n'),
+    'a tag in an ordered item':           nested(' ordered', '\n<aside>\nAlpha.\n\nBravo.\n</aside>\n'),
   };
   for (const [name, source] of Object.entries(sources)) {
     const before = signature(liftToCanonicalMdast(source));
