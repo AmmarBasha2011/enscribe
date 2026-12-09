@@ -284,6 +284,41 @@ function listsSurviveWhateverTheyCarry() {
   return Object.keys(sources).length;
 }
 
+// ── Angle brackets and pipes in text, inside tag content ─────────────────────────────────
+//
+// Text that holds `<`, `>` or `|` must read back as the same text wherever it sits: in pipe
+// content, in nested tags, in a title (named, sigil and markdown forms), in a list item.
+// (One place is left out: a `|` in a section title. In the sigil form the parser takes even
+// an escaped `|` for the attribute separator — a parser root, registered as class U8 with
+// its own fixture in the round-trip guard. The title sample below holds brackets only.)
+function bracketsAndPipesInTextSurvive() {
+  const text = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'text') out.push(node.value);
+    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => text(child, out));
+    return out.join('');
+  };
+  const brackets = 'the tag &lt;aside&gt; holds 1 &lt; 2 &gt; 0';
+  const prose = `${brackets} and a \\| b`;
+  const sources = [
+    `Alpha ${prose}.\n`,
+    `<aside | Alpha ${prose}.>\n`,
+    `<aside | Alpha <b | ${prose}> bravo.>\n`,
+    `<aside>\nAlpha ${prose}.\n\nCharlie <i | ${prose}>.\n</aside>\n`,
+    `<section | Title: ${brackets}>\n\nBody.\n`,
+    `<list>\n<li> ${prose}\n<li> two\n</list>\n`,
+  ];
+  for (const source of sources) {
+    const before = text(liftToCanonicalMdast(source));
+    assert.ok(before.includes('<aside>') && before.includes('2 > 0'), `${JSON.stringify(source)} parses to text holding the brackets (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.strictEqual(text(liftToCanonicalMdast(written)), before, `text holding < > | reads back the same after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+  return sources.length;
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
@@ -303,4 +338,6 @@ export function run_tests() {
   console.log('PASS: every target is written in a register the document reads (3 strict modes × 3 targets)');
   const lists = listsSurviveWhateverTheyCarry();
   console.log(`PASS: lists read back the same whatever arguments and neighbours they have (${lists} shapes × 3 targets)`);
+  const places = bracketsAndPipesInTextSurvive();
+  console.log(`PASS: text holding < > | reads back the same wherever it sits (${places} places × 3 targets)`);
 }

@@ -467,17 +467,20 @@ function readsBackBare(value) {
 }
 
 /**
- * Escape literal text so it re-parses verbatim. `\` and `<` always escape; in
- * named-tag content `|` and `>` also need handling (`>` is not backslash-
- * escapable inside a tag — the finder closes on it — so use the `&gt;` entity,
- * per notes/specs/escape-rules-spec.md). Markdown idiom characters
+ * Escape literal text so it re-parses verbatim. `\` always escapes. Inside tag content
+ * the two angle brackets are written as character references (`&lt;`, `&gt;`): the tag
+ * finder balances `<` and `>` before escape processing runs, so a backslash protects
+ * neither — notes/specs/escape-rules-spec.md says so for `>` (line 16). That spec's own
+ * example at line 203 writes `\<` inside tag content, which contradicts line 16 and is a
+ * tag error today; this follows line 16 for both brackets. `|` inside tag content takes a
+ * backslash. Markdown idiom characters
  * (`*`, `_`, `` ` ``, `$`, `[`, `#`) are left as-is: a text node that contains
  * them did NOT form a construct on the way in, so it usually re-parses
  * unchanged. (LIMITATION: a pathological case where re-emission re-forms a
  * construct may need manual cleanup — the documented best-effort boundary.)
  */
 function escapeText(text, inNamedContent) {
-  let s = String(text).replace(/\\/g, '\\\\').replace(/</g, '\\<');
-  if (inNamedContent) s = s.replace(/\|/g, '\\|').replace(/>/g, '&gt;');
-  return s;
+  const s = String(text).replace(/\\/g, '\\\\');
+  if (!inNamedContent) return s.replace(/</g, '\\<');
+  return s.replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
