@@ -1,0 +1,5 @@
+Inline code in its named form: <code>if (a > b) x</code>.
+
+<display-math #eqn:named>
+e = f
+</display-math>
