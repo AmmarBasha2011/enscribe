@@ -9,8 +9,10 @@
 // one fix switched off at a time against a prototype of all of them (the Phase 0
 // investigation of #477), plus the classes whose root is outside the serializer, found by
 // inspection. They are documentation: the guard itself checks only "breaks the law"
-// against "is listed". Where one class hides another (U4 breaks `lower` on a page before
-// its other classes are reached), the page's `lift` list shows what else it carries.
+// against "is listed". A list may name a class the pair turns out not to need; it does not
+// leave one out — a pair that still fails with its list emptied is one to investigate.
+// Where one class hides another (U4 breaks `lower` on a page before its other classes are
+// reached), the page's `lift` list shows what else it carries.
 //
 // CLASSES: where the root of each class lives, and who owns the fix.
 export const CLASSES = {
@@ -28,6 +30,7 @@ export const CLASSES = {
   U5: { root: 'gate — the kwarg form and the child-tag form of a value are autolinked differently', owner: 'gate: autolinks' },
   U6: { root: 'sigil syntax — inline code that contains its closer has no canonical or sigil spelling', owner: 'sigil syntax: inline-code closer' },
   U7: { root: 'parser tag finder — an opaque sigil nested in pipe content can break the outer tag', owner: 'parser: tag finder' },
+  U8: { root: 'parser — an escaped | in a hash-sigil title is taken as the attribute separator (escape-rules-spec.md: escapes apply in hash-sigil content)', owner: 'parser: sigil separator' },
 };
 
 // KNOWN_FAILURES: document → command → the classes that block it.
@@ -43,6 +46,7 @@ export const KNOWN_FAILURES = {
   'packages/cli/test/fixtures/register-roundtrip/angle-bracket-in-tag.emd': { 'lift': ['S13'], 'lower': ['S13'], 'lower --markdown': ['S13'] },
   'packages/cli/test/fixtures/register-roundtrip/fence-in-fence.emd': { 'lift': ['S9'], 'lower': ['S9'], 'lower --markdown': ['S9'] },
   'packages/cli/test/fixtures/register-roundtrip/loose-list.emd': { 'lift': ['U2'], 'lower': ['U2'], 'lower --markdown': ['U2'] },
+  'packages/cli/test/fixtures/register-roundtrip/pipe-in-section-title.emd': { 'lower': ['U8'] },
   'packages/cli/test/fixtures/register-roundtrip/unknown-tag-echo.emd': { 'lift': ['X1'], 'lower': ['X1'], 'lower --markdown': ['X1'] },
   'docs-source/authoring_guide/aside.emd': { 'lift': ['S13', 'S12', 'S15'], 'lower': ['S13', 'S12', 'S15', 'U4'], 'lower --markdown': ['S13', 'S15', 'U4'] },
   'docs-source/authoring_guide/config-options.emd': { 'lift': ['S11', 'S12'], 'lower': ['S11', 'S12'], 'lower --markdown': ['S11'] },
