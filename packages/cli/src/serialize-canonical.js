@@ -30,6 +30,8 @@ import { SECTION_TAGNAMES } from '@enscribejs/enscribe/interpreter/lib/section-k
 import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
 // The grammar's generated parser: asked which attribute values read back bare (quoteKwarg).
 import { parse as parseTag } from '@enscribejs/enscribe/parser/generated/parser';
+// The <cite> interior grammar's own writer (see ARGUMENT_INTERIORS).
+import { citeArgsSource } from '@enscribejs/enscribe/interpreter/lib/cite-items';
 
 // Tags whose content is opaque and round-trips via their named long form
 // (these names ARE registered opaque handlers). Emitted verbatim, no escaping.
@@ -225,6 +227,17 @@ function opener(node) {
  * a field added there must be written here, or be declared not an attribute there.
  */
 function attrs(node) {
+  const interior = ARGUMENT_INTERIORS.get(node.tagname);
+  return interior ? interior(node, genericAttrs) : genericAttrs(node);
+}
+
+// A tag whose arguments region is its own language (shorthand-syntax.md §"Per-tag argument
+// interiors") has that region written by the module that reads it; this file holds no
+// knowledge of any such language. One tag has one today.
+const ARGUMENT_INTERIORS = new Map([['cite', citeArgsSource]]);
+
+/** The attributes every tag shares, each field written by its generic rule. */
+function genericAttrs(node) {
   let s = '';
   if (node.id) s += ' #' + node.id;
   for (const c of node.classes ?? []) s += ' .' + c;

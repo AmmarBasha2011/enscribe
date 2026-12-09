@@ -14,7 +14,6 @@
 //
 // CLASSES: where the root of each class lives, and who owns the fix.
 export const CLASSES = {
-  S3: { root: 'packages/cli/src/serialize-canonical.js — the <cite> interior is rebuilt from generic fields instead of written under its grammar', owner: '#477 (this slice)' },
   S4: { root: 'packages/cli/src/serialize-canonical.js — a | inside sigil content is read as the attribute separator', owner: '#477 (this slice)' },
   S5: { root: 'packages/cli/src/serialize-canonical.js — the written form is chosen from hand-kept name lists, not from the node', owner: '#477 (this slice)' },
   S6: { root: 'packages/cli/src/serialize-canonical.js — no case for inline HTML and error nodes', owner: '#477 (this slice)' },
@@ -52,17 +51,15 @@ export const KNOWN_FAILURES = {
   'packages/enscribe/test/fixtures/document-67-fig-svg-border.emd': { 'lift': ['S4'], 'lower': ['S4'], 'lower --markdown': ['S4'] },
   'packages/enscribe/test/fixtures/document-72-dataset-consumers.emd': { 'lift': ['S5', 'S13', 'S15'], 'lower': ['S5', 'S13', 'S15'], 'lower --markdown': ['S5', 'S13', 'S15'] },
   'packages/enscribe/test/fixtures/document-73-code-block-indentation.emd': { 'lift': ['S5', 'U6'], 'lower': ['S5', 'U6'], 'lower --markdown': ['S5', 'U6'] },
-  'packages/enscribe/test/fixtures/document-8-citations.emd': { 'lift': ['S3'], 'lower': ['S3'], 'lower --markdown': ['S3'] },
   'packages/enscribe/test/fixtures/sweep/swp-inline.emd': { 'lower --markdown': ['S7'] },
   'packages/enscribe/test/fixtures/sweep/swp-meta.emd': { 'lift': ['U5'], 'lower': ['U5'], 'lower --markdown': ['U5'] },
   'packages/cli/test/fixtures/register-roundtrip/angle-bracket-in-tag.emd': { 'lift': ['S13'], 'lower': ['S13'], 'lower --markdown': ['S13'] },
-  'packages/cli/test/fixtures/register-roundtrip/cite-interior.emd': { 'lift': ['S3'], 'lower': ['S3'], 'lower --markdown': ['S3'] },
   'packages/cli/test/fixtures/register-roundtrip/fence-in-fence.emd': { 'lift': ['S9'], 'lower': ['S9'], 'lower --markdown': ['S9'] },
   'packages/cli/test/fixtures/register-roundtrip/list-idiom-limits.emd': { 'lower --markdown': ['S10'] },
   'packages/cli/test/fixtures/register-roundtrip/loose-list.emd': { 'lift': ['U2'], 'lower': ['U2'], 'lower --markdown': ['U2'] },
   'packages/cli/test/fixtures/register-roundtrip/named-raw-text.emd': { 'lift': ['S5'], 'lower': ['S5'], 'lower --markdown': ['S5'] },
   'packages/cli/test/fixtures/register-roundtrip/pipe-in-sigil.emd': { 'lift': ['S4'], 'lower': ['S4'], 'lower --markdown': ['S4'] },
-  'packages/cli/test/fixtures/register-roundtrip/section5.emd': { 'lift': ['S3', 'S6'], 'lower': ['S3', 'S6'], 'lower --markdown': ['S3', 'S6'] },
+  'packages/cli/test/fixtures/register-roundtrip/section5.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },
   'packages/cli/test/fixtures/register-roundtrip/semantic-emphasis.emd': { 'lower --markdown': ['S7'] },
   'packages/cli/test/fixtures/register-roundtrip/unknown-tag-echo.emd': { 'lift': ['X1'], 'lower': ['X1'], 'lower --markdown': ['X1'] },
   'packages/cli/test/fixtures/warns-quiet.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },

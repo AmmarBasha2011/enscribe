@@ -7,6 +7,7 @@ import assert from 'node:assert';
 import { liftToCanonicalMdast } from '@enscribejs/enscribe';
 import { defaultEnscribeTagAttrs } from '@enscribejs/enscribe/interpreter/lib/default-tag-attrs';
 import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
+import { parseCiteInterior } from '@enscribejs/enscribe/interpreter/lib/cite-items';
 import { serializeCanonical } from '../src/serialize-canonical.js';
 
 const TARGETS = ['canonical', 'shorthand', 'markdown'];
@@ -120,6 +121,30 @@ function attributeValuesReadBack() {
   }
 }
 
+// ── A tag whose arguments are their own language: <cite> ─────────────────────────────────
+//
+// The interior of a <cite> is written by the module that reads it (cite-items.js; its own
+// test checks the two halves are inverses). What is bound here is that the serializer goes
+// through it for BOTH shapes of cite node: a parsed one (the interior verbatim) and one an
+// importer built (keys in the @ref channel, no verbatim interior).
+function citeInteriorsSurvive() {
+  const keysRead = (source) => {
+    const cite = findTag(liftToCanonicalMdast(source), 'cite');
+    return parseCiteInterior(cite.rawArgs).items.map((item) => [item.key, item.label, item.locator]);
+  };
+  for (const target of TARGETS) {
+    const parsed = 'See <cite see @a, ch. 3; @b, pp. 10-12>.\n';
+    const written = serializeCanonical(liftToCanonicalMdast(parsed), { target });
+    assert.deepStrictEqual(keysRead(written), keysRead(parsed), `a parsed cite keeps its items after serializing to ${target}: ${JSON.stringify(written)}`);
+
+    const tree = liftToCanonicalMdast('See <cite @a>.\n');
+    Object.assign(findTag(tree, 'cite'), { rawArgs: '', atRefs: ['a', 'b'] }); // the importers' shape
+    const synthesized = serializeCanonical(tree, { target });
+    assert.deepStrictEqual(keysRead(synthesized).map(([key]) => key), ['a', 'b'],
+      `an importer-built two-key cite reads back as two items after serializing to ${target}: ${JSON.stringify(synthesized)}`);
+  }
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
@@ -127,4 +152,6 @@ export function run_tests() {
   console.log('PASS: a flag the gate keeps in kwargs is written back as a flag');
   attributeValuesReadBack();
   console.log(`PASS: attribute values read back as themselves (${AWKWARD_VALUES.length} values, bare and quoted)`);
+  citeInteriorsSurvive();
+  console.log('PASS: a <cite> interior survives, parsed or importer-built');
 }

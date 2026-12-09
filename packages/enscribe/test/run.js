@@ -25,6 +25,7 @@ import { run as runRegistry } from './lib/registry.test.js';
 import { run as runWalkNormalize } from './lib/walk-normalize.test.js';
 import { run as runAstHelpers } from './lib/ast-helpers.test.js';
 import { run as runConfigSourceEdit } from './lib/config-source-edit.test.js';
+import { run as runCiteItems } from './lib/cite-items.test.js';
 import { run as runNotes } from './plugins/notes.test.js';
 import { run as runNotePlacement } from './plugins/note-placement.test.js';
 import { run as runNoteHomelessHome } from './note-homeless-home.test.js';
@@ -139,6 +140,7 @@ const suites = [
   ['lib/walk-normalize',           runWalkNormalize],
   ['lib/ast-helpers',              runAstHelpers],
   ['lib/config-source-edit',       runConfigSourceEdit],
+  ['lib/cite-items',               runCiteItems],
   ['plugins/notes',                runNotes],
   ['plugins/note-placement',        runNotePlacement],
   ['note-homeless-home',           runNoteHomelessHome],
