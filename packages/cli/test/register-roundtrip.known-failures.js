@@ -14,25 +14,26 @@
 // Where one class hides another (U4 breaks `lower` on a page before its other classes are
 // reached), the page's `lift` list shows what else it carries.
 //
-// CLASSES: where the root of each class lives, and who owns the fix.
+// CLASSES: where the root of each class lives, and who owns the fix. An owner is the name
+// of a slice of work and the issue that holds it; several classes can share one.
 export const CLASSES = {
-  S9: { root: 'packages/cli/src/serialize-canonical.js fence() — a fixed three-backtick fence; it exists only because fenced code is not normalized at the gate', owner: 'gate-native-blocks' },
-  S11: { root: 'gate — a pipe table and a tagged <table md> are two node shapes (cells in _parsedCells vs string content); idioms.md says one', owner: 'table-one-shape' },
-  S12: { root: 'parser — a lone inline tag on its own line is not a paragraph, while the markdown form of the same thing is', owner: 'parser: lone inline tag (language ruling pending)' },
-  S14: { root: 'language — a hard line break and an h4–h6 heading have no canonical form', owner: 'language ruling pending' },
-  S15: { root: 'packages/cli/src/serialize-canonical.js escapeText() — text is not escaped for the markdown characters the parser reads', owner: 'text-escaping slice' },
-  S17: { root: 'packages/cli/src/serialize-canonical.js — content read as tag content is put inside a markdown idiom (`**x**`, `# x`) as it stands; a parse error in it (`\\z`) is an error only in tag content, so it is gone', owner: 'text-escaping slice' },
-  X1: { root: 'interpreter — the unknown-tag echo is rebuilt from parsed parts; the node does not carry its source', owner: 'unknown-tag-echo' },
-  U1: { root: 'packages/enscribe/src/interpreter/index.js liftToCanonicalMdast() — a drifted hand copy of the render pipeline\'s opening steps', owner: 'interpreter: lift assembly' },
-  U2: { root: 'gate (the markdown list path keeps remark\'s blank-line flag) and plugins/list-structuring.js (a nested list counts as a second block) — two looseness rules', owner: 'gate + list-structuring: one looseness rule' },
-  U3: { root: '<li> marker parsing — a soft line break after the <li> line splits the item\'s first paragraph', owner: 'parser: list item content' },
-  U4: { root: 'parser — a tag at the start of a line followed by trailing whitespace is a tag error (hit by a heading sigil whose title ends in a tag)', owner: 'parser: trailing whitespace after a tag' },
-  U5: { root: 'gate — the kwarg form and the child-tag form of a value are autolinked differently', owner: 'gate: autolinks' },
-  U6: { root: 'sigil syntax — inline code that contains its closer has no canonical or sigil spelling', owner: 'sigil syntax: inline-code closer' },
-  U7: { root: 'parser tag finder — an opaque sigil nested in pipe content can break the outer tag', owner: 'parser: tag finder' },
-  U8: { root: 'parser — an escaped | in a hash-sigil title is taken as the attribute separator (escape-rules-spec.md: escapes apply in hash-sigil content)', owner: 'parser: sigil separator' },
-  U9: { root: 'parser / gate — a reference-style link (`[text][label]` with its definition) is kept as a markdown linkReference node, though it renders as its literal text; the serializer has no source form for that node and writes its marker', owner: 'gate: reference links (is the syntax in the language?)' },
-  U10: { root: 'language — a task-list item (`- [ ]`, `- [x]`) has no canonical form: no form of <li> carries the checkbox', owner: 'language ruling pending' },
+  S9: { root: 'packages/cli/src/serialize-canonical.js fence() — a fixed three-backtick fence; it exists only because fenced code is not normalized at the gate', owner: 'gate-native-blocks (#480)' },
+  S11: { root: 'gate — a pipe table and a tagged <table md> are two node shapes (cells in _parsedCells vs string content); idioms.md says one', owner: 'table-one-shape (#478)' },
+  S12: { root: 'parser — a lone inline tag on its own line is not a paragraph, while the markdown form of the same thing is', owner: 'lone-inline-tag (#483; ruling pending)' },
+  S14: { root: 'language — a hard line break and an h4–h6 heading have no canonical form', owner: 'gate-rulings (#481)' },
+  S15: { root: 'packages/cli/src/serialize-canonical.js escapeText() — text is not escaped for the markdown characters the parser reads', owner: 'text-escaping (#479)' },
+  S17: { root: 'packages/cli/src/serialize-canonical.js — content read as tag content is put inside a markdown idiom (`**x**`, `# x`) as it stands; a parse error in it (`\\z`) is an error only in tag content, so it is gone', owner: 'text-escaping (#479)' },
+  X1: { root: 'interpreter — the unknown-tag echo is rebuilt from parsed parts; the node does not carry its source', owner: 'unknown-tag-echo (#485)' },
+  U1: { root: 'packages/enscribe/src/interpreter/index.js liftToCanonicalMdast() — a drifted hand copy of the render pipeline\'s opening steps', owner: 'lift-assembly (#486)' },
+  U2: { root: 'gate (the markdown list path keeps remark\'s blank-line flag) and plugins/list-structuring.js (a nested list counts as a second block) — two looseness rules', owner: 'list-one-shape (#484)' },
+  U3: { root: '<li> marker parsing — a soft line break after the <li> line splits the item\'s first paragraph', owner: 'list-one-shape (#484)' },
+  U4: { root: 'parser — a tag at the start of a line followed by trailing whitespace is a tag error (hit by a heading sigil whose title ends in a tag)', owner: 'parser-tag-boundaries (#482)' },
+  U5: { root: 'gate — the kwarg form and the child-tag form of a value are autolinked differently', owner: 'autolinks (#487)' },
+  U6: { root: 'sigil syntax — inline code that contains its closer has no canonical or sigil spelling', owner: 'inline-code-closer (#488)' },
+  U7: { root: 'parser tag finder — an opaque sigil nested in pipe content can break the outer tag', owner: 'parser-tag-boundaries (#482)' },
+  U8: { root: 'parser — an escaped | in a hash-sigil title is taken as the attribute separator (escape-rules-spec.md: escapes apply in hash-sigil content)', owner: 'parser-tag-boundaries (#482)' },
+  U9: { root: 'parser / gate — a reference-style link (`[text][label]` with its definition) is kept as a markdown linkReference node, though it renders as its literal text; the serializer has no source form for that node and writes its marker', owner: 'gate-rulings (#481)' },
+  U10: { root: 'language — a task-list item (`- [ ]`, `- [x]`) has no canonical form: no form of <li> carries the checkbox', owner: 'gate-rulings (#481)' },
 };
 
 // KNOWN_FAILURES: document → command → the classes that block it.

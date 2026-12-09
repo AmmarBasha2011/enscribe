@@ -313,8 +313,8 @@ function genericAttrs(node) {
   for (const [k, v] of Object.entries(node.kwargs ?? {})) {
     // The gate's second home for a flag: it keeps some flags in `kwargs` as real booleans
     // (a structured child's `+corresponding`). Written back as the flag it was — the inverse
-    // of the gate's move, not a repair of it. TRACKED under #477: the gate has two homes
-    // for a flag; this line goes when it has one.
+    // of the gate's move, not a repair of it. TRACKED in #490 (finding F4): the gate has two
+    // homes for a flag; this line goes when it has one.
     s += typeof v === 'boolean' ? flag(k, v) : ` ${k}=${kwargValue(v)}`;
   }
   for (const [k, v] of Object.entries(node.booleans ?? {})) s += flag(k, v);
