@@ -13,18 +13,24 @@
 //
 // Where the law does not hold today is not hedged here. Every known break is an entry in
 // test/register-roundtrip.known-failures.js, with its class, where that class's root
-// lives and who owns the fix. Two classes have their root in this file and wait for
-// their own work: text is not escaped for markdown characters (escapeText), and a code
-// fence is a fixed three backticks (fence). The others are rooted in the parser, the gate
-// or the language. Nothing in this file compensates for any of them.
+// lives and who owns the fix. Some classes have their root in this file and wait for
+// their own work; each is noted at its place below (escapeText, fence, the markdown
+// idioms in serializeTag). The others are rooted in the parser, the gate or the language.
+// Nothing in this file compensates for any of them.
 //
-// How a node is written is read from the node, not from lists of tag names:
+// How a node is written is read from the node wherever the node says it:
 //   - its attributes: one writer (attrs), bound by test to the tag-node factory;
 //   - its sigil: the cipher map (TAGNAME_TO_SIGIL);
 //   - raw-text content (a string): the sigil if the tag has one, else the long form;
 //   - parsed content: pipe form or long form, from its children and from where the tag sits;
 //   - a shorter form (a sigil, a markdown idiom): only when it reads back as the same node
 //     (round-trip law 6), and only in a register the document's strict mode reads.
+// Four things are still keyed on a tag's name, because the node does not say them:
+//   - the section tags (SECTION_TAGS, the interpreter's own list): their content is a title;
+//   - the apparatus containers (BLOCK_CONTAINER_TAGS): always the multi-line long form;
+//   - `b`, `i`, `s`: the tags the gate reads the markdown emphasis idioms as. The gate
+//     exports no table of that pairing, so serializeTag repeats it by hand;
+//   - `cite`: its arguments are their own language (ARGUMENT_INTERIORS).
 //
 // Not everything is written in named tags, even under 'canonical', because the named form
 // would not read back as the same node:
@@ -74,11 +80,12 @@ export function serializeCanonical(tree, { target = 'canonical' } = {}) {
   return body.replace(/\n+$/, '') + '\n';
 }
 
-// The targets, from the canonical register down to the shortest, and for each strict mode
-// the shortest one a document in that mode still reads. A strict mode is named for the
-// loosest register it interprets (strict-mode.md): `canonical` reads named tags only,
-// `sigil` reads sigils too, `off` reads everything.
-const TARGETS_LONGEST_FIRST = ['canonical', 'shorthand', 'markdown'];
+// The targets, from the canonical register down to the shortest — the one list of them
+// (the tests take theirs from here) — and for each strict mode the shortest one a document
+// in that mode still reads. A strict mode is named for the loosest register it interprets
+// (strict-mode.md): `canonical` reads named tags only, `sigil` reads sigils too, `off`
+// reads everything.
+export const SERIALIZER_TARGETS = Object.freeze(['canonical', 'shorthand', 'markdown']);
 const SHORTEST_TARGET_READ = { canonical: 'canonical', sigil: 'shorthand', off: 'markdown' };
 
 /**
@@ -88,9 +95,9 @@ const SHORTEST_TARGET_READ = { canonical: 'canonical', sigil: 'shorthand', off: 
  * (lift-lower-round-trip.md), so such a document keeps the longer form.
  */
 function shortestRegisterRead(target, strictMode) {
-  const asked = TARGETS_LONGEST_FIRST.indexOf(target);
-  const read = TARGETS_LONGEST_FIRST.indexOf(SHORTEST_TARGET_READ[strictMode]);
-  return TARGETS_LONGEST_FIRST[Math.min(asked, read)];
+  const asked = SERIALIZER_TARGETS.indexOf(target);
+  const read = SERIALIZER_TARGETS.indexOf(SHORTEST_TARGET_READ[strictMode]);
+  return SERIALIZER_TARGETS[Math.min(asked, read)];
 }
 
 /** Join block-level nodes with blank lines. */
@@ -109,23 +116,32 @@ function serializeBlock(node, previousSibling) {
     case 'paragraph':     return serializeInline(node.children ?? []);
     case 'text':          return escapeText(node.value ?? '', false); // stray top-level text
     case 'thematicBreak': return '---';
-    case 'html':          return node.value ?? '';                    // raw HTML verbatim
     case 'blockquote':    return serializeBlockquote(node);
     case 'list':          return serializeList(node, previousSibling);
     case 'code':          return fence(node.lang, node.value ?? '');  // native fenced code
     case 'enscribeTag':   return serializeTag(node, /* block */ true);
+    default:              return serializeAnywhere(node);
+  }
+}
+
+/** The nodes written the same way wherever they stand: between paragraphs or inside one. */
+function serializeAnywhere(node) {
+  switch (node.type) {
+    case 'html':               return node.value ?? ''; // raw HTML verbatim
     case 'enscribeTagError':
     case 'enscribeParseError': return errorSource(node);
-    default:              return noSourceForm(node);
+    default:                   return noSourceForm(node);
   }
 }
 
 /**
- * An error node, written as the source it was read from — so the error is still there,
- * and still visible, after a round trip (lift-lower-round-trip.md: a parse-error span is
- * byte-preserved). core/error-nodes.js names the two shapes: one carries its `source`;
- * the other is a long-form opener that parsed and then never closed, which keeps the
- * tag's fields and the raw text it swallowed.
+ * An error node, written back as source — so the error is still there, and still visible,
+ * after a round trip (lift-lower-round-trip.md: a parse-error span is byte-preserved).
+ * core/error-nodes.js names the two shapes. One carries its `source` and is written byte
+ * for byte. The other is a long-form opener that parsed and then never closed: it keeps
+ * the tag's fields and the raw text it swallowed, but not the opener's own source. So its
+ * opener is written again from the fields — the same attributes, in this file's spelling,
+ * not byte for byte — and the swallowed text follows as it was.
  */
 function errorSource(node) {
   if (typeof node.source === 'string') return node.source;
@@ -174,11 +190,8 @@ function serializeInline(nodes) {
       case 'emphasis':   out += `<i>${serializeInline(n.children)}</i>`; break;
       case 'inlineCode': out += '`' + (n.value ?? '') + '`'; break;     // opaque verbatim
       case 'break':      out += '\n'; break;
-      case 'html':       out += n.value ?? ''; break;                    // raw HTML verbatim, as at block level
       case 'enscribeTag': out += serializeTag(n, /* block */ false); break;
-      case 'enscribeTagError':
-      case 'enscribeParseError': out += errorSource(n); break;
-      default:           out += noSourceForm(n);
+      default:           out += serializeAnywhere(n);
     }
   }
   return out;
@@ -193,7 +206,8 @@ function serializeTag(node, block) {
   // the gate reads each idiom as (`**x**` → <b>, `*x*` → <i>, `~~x~~` → <s>), so the idiom
   // reads back as the tag it was written for. Only the plain (attribute-free) cases
   // reduce; an id/class/kwarg has no markdown home, so those fall through to the
-  // canonical/shorthand named form.
+  // canonical/shorthand named form. (The content goes inside the idiom as it stands. What
+  // that breaks is registered: classes S15 and S17, test/register-roundtrip.known-failures.js.)
   if (TARGET === 'markdown' && attrs(node) === '') {
     const inner = () => serializeInline(unwrapParagraph(node.content));
     if (tag === 'b') return `**${inner()}**`;
@@ -203,8 +217,8 @@ function serializeTag(node, block) {
 
   // Raw-text content. The node itself says so — its content is a string, not parsed
   // children — and no list of tag names is consulted. A tag the cipher map gives a sigil
-  // is written in it (the named form of such a tag reads back as prose: deviation 1
-  // above). Any other tag goes in the long form, the one form whose content the grammar
+  // is written in it (the named form of such a tag reads back as prose: case 1 in the
+  // header). Any other tag goes in the long form, the one form whose content the grammar
   // does not scan (pipe-form content is escape-processed even for raw-text tags).
   if (typeof node.content === 'string') {
     // Raw content is not scanned, so a `|` in it is a bare one: it needs the separator
@@ -221,7 +235,8 @@ function serializeTag(node, block) {
   // Section tags: the title is in `content` (a paragraph).
   if (SECTION_TAGS.has(tag)) {
     const title = serializeInline(unwrapParagraph(node.content));
-    if (TARGET !== 'canonical') {
+    // A section has a shorter form only if the cipher map gives it a sigil.
+    if (TARGET !== 'canonical' && Object.hasOwn(TAGNAME_TO_SIGIL, tag)) {
       // markdown heading only when there are no attributes to carry; otherwise the
       // section sigil (which can hold them) is the closest reduction. The markdown
       // heading marker is the section's sigil itself (`##` ↔ `<## … ##>`).
@@ -266,12 +281,14 @@ function opener(node) {
 }
 
 /**
- * A tag's attributes as source: each one with its leading space, '' when there are none.
+ * A tag node's attributes as source: each one with its leading space, '' when there are none.
  *
  * This is THE statement of which node fields are attributes. The named opener and every
  * sigil form write through it, so no form can carry fewer attributes than another.
  * serialize-canonical.test.js binds it to the tag-node factory (defaultEnscribeTagAttrs):
  * a field added there must be written here, or be declared not an attribute there.
+ * (A native mdast `list` or `blockquote` is not a tag node and has no attribute block;
+ * listConstruct writes a list's arguments from the list node's own fields.)
  */
 function attrs(node) {
   const interior = ARGUMENT_INTERIORS.get(node.tagname);
@@ -293,7 +310,9 @@ function genericAttrs(node) {
   for (const p of node.positional ?? []) s += ' ' + (Array.isArray(p) ? `[${p.map(listItem).join(', ')}]` : p);
   for (const [k, v] of Object.entries(node.kwargs ?? {})) {
     // The gate's second home for a flag: it keeps some flags in `kwargs` as real booleans
-    // (a structured child's `+corresponding`). Written as the flag it is — #477 finding F4.
+    // (a structured child's `+corresponding`). Written back as the flag it was — the inverse
+    // of the gate's move, not a repair of it. TRACKED under #477: the gate has two homes
+    // for a flag; this line goes when it has one.
     s += typeof v === 'boolean' ? flag(k, v) : ` ${k}=${kwargValue(v)}`;
   }
   for (const [k, v] of Object.entries(node.booleans ?? {})) s += flag(k, v);
