@@ -13,9 +13,9 @@
  * Used by:
  *   - The normalize-to-canonical gate (lift direction: sigil → tagname) —
  *     `interpreter/plugins/normalize-to-canonical.js`.
- *   - The future lowering pass (lower direction: tagname → sigil) — not
- *     yet built; the reverse map is exported so it exists from day one
- *     and is guaranteed consistent with the lift direction.
+ *   - The CLI's serializer (lower direction: tagname → sigil) —
+ *     `packages/cli/src/serialize-canonical.js`, behind `enscribe lift` and
+ *     `enscribe lower`. Every sigil it writes comes from this map.
  *
  * See `DESIGN.md` §"Lift and lower" for the three-level / two-mechanism
  * architecture this module is the cipher half of.
