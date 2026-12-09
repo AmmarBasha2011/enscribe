@@ -21,12 +21,19 @@
 // KNOWN FAILURES ARE DATA (register-roundtrip.known-failures.js). The guard fails when an
 // unregistered (document, target) breaks the law, AND when a registered one starts to
 // hold — so the registry can only shrink, and nothing is skipped silently.
+//
+// WHAT THE REGISTRY DOES NOT SAY is how a registered pair fails, only that it does. So:
+//   - a THROW is never a known failure. If the serializer or the renderer throws, the
+//     guard fails, whatever the registry says about that pair;
+//   - a registered pair that gets worse in some other way (a second law breaks, the
+//     rendered page differs more) is NOT seen here. That blind spot is as wide as the
+//     registry, which is one more reason it only shrinks.
 import assert from 'node:assert';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, sep } from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 import { liftToCanonicalMdast, buildEnscribePipeline, hasMasterSrcEntries } from '@enscribejs/enscribe';
-import { serializeCanonical } from '../src/serialize-canonical.js';
+import { serializeCanonical, SERIALIZER_TARGETS } from '../src/serialize-canonical.js';
 import { renderArticleDocument } from '../src/render-document.js';
 import { CLASSES, KNOWN_FAILURES } from './register-roundtrip.known-failures.js';
 
@@ -34,8 +41,15 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'
 
 const CORPUS_ROOTS = ['packages/enscribe/test/fixtures', 'packages/cli/test/fixtures', 'docs-source', 'examples'];
 
-/** The CLI commands, by the name the registry uses, and the serializer target each one runs. */
+/**
+ * The CLI commands, by the name the registry uses, and the serializer target each one runs.
+ * run_tests checks this names every target the serializer has, so a target added there
+ * cannot go unguarded.
+ */
 export const TARGETS = { 'lift': 'canonical', 'lower': 'shorthand', 'lower --markdown': 'markdown' };
+
+/** How a result says the serializer or the renderer threw (see brokenLaws' caller). */
+const THREW = 'threw';
 
 function emdFilesUnder(dir) {
   const out = [];
@@ -96,11 +110,12 @@ export function runLaw() {
       const rendered = render(source, path);
       const results = {};
       for (const [command, target] of Object.entries(TARGETS)) {
-        // A serializer or re-render that THROWS breaks the law too — recorded, never skipped.
+        // A serializer or re-render that THROWS breaks the law too. It is recorded, so the
+        // run goes on and reports every pair; run_tests then fails on it unconditionally.
         try {
           results[command] = brokenLaws(source, path, target, rendered);
         } catch (err) {
-          results[command] = [`threw: ${err?.message ?? err}`];
+          results[command] = [`${THREW}: ${err?.message ?? err}`];
         }
       }
       records.push({ doc, results });
@@ -114,14 +129,19 @@ export function run_tests() {
   const tested = records.filter((r) => !r.skipped);
   const skipped = records.filter((r) => r.skipped);
 
+  assert.deepStrictEqual(Object.values(TARGETS), [...SERIALIZER_TARGETS],
+    'the guard runs every serializer target: a target added to the serializer needs a command in TARGETS');
+
   const unregistered = []; // breaks the law, not in the registry
   const stale = [];        // in the registry, but the law now holds
+  const threw = [];        // the serializer or the renderer threw: never a known failure
   const perClass = {};
   let failing = 0;
   for (const { doc, results } of tested) {
     for (const [command, broken] of Object.entries(results)) {
       const classes = KNOWN_FAILURES[doc]?.[command];
       if (broken.length > 0) failing++;
+      if (broken.some((law) => law.startsWith(THREW))) threw.push(`${doc} [${command}]: ${broken.join('; ')}`);
       if (broken.length > 0 && !classes) unregistered.push(`${doc} [${command}]: ${broken.join('; ')}`);
       if (broken.length === 0 && classes) stale.push(`${doc} [${command}] (registered under ${classes.join(', ')})`);
       if (broken.length > 0 && classes) for (const id of classes) perClass[id] = (perClass[id] ?? 0) + 1;
@@ -146,8 +166,10 @@ export function run_tests() {
     if (perClass[id]) console.log(`  ${id.padEnd(4)} ${String(perClass[id]).padStart(3)}  owner: ${CLASSES[id].owner}`);
   }
 
+  for (const line of threw) console.error(`  THREW: ${line}`);
   for (const line of unregistered) console.error(`  UNREGISTERED: ${line}`);
   for (const line of stale) console.error(`  NOW HOLDS — remove from the registry: ${line}`);
+  assert.equal(threw.length, 0, `the serializer or the renderer threw on ${threw.length} (document, target) pair(s) — a throw is never a known failure`);
   assert.equal(unregistered.length, 0, `the register round-trip law is broken by ${unregistered.length} unregistered (document, target) pair(s)`);
   assert.equal(stale.length, 0, `${stale.length} registered failure(s) now hold — the registry only shrinks: delete them`);
   console.log('PASS: register round-trip law (render(t) === render(serialize(parse(t))) for lift / lower / lower --markdown)');
