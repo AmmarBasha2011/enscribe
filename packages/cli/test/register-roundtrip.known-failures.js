@@ -31,6 +31,8 @@ export const CLASSES = {
   U6: { root: 'sigil syntax — inline code that contains its closer has no canonical or sigil spelling', owner: 'sigil syntax: inline-code closer' },
   U7: { root: 'parser tag finder — an opaque sigil nested in pipe content can break the outer tag', owner: 'parser: tag finder' },
   U8: { root: 'parser — an escaped | in a hash-sigil title is taken as the attribute separator (escape-rules-spec.md: escapes apply in hash-sigil content)', owner: 'parser: sigil separator' },
+  U9: { root: 'parser / gate — a reference-style link (`[text][label]` with its definition) is kept as a markdown linkReference node, though it renders as its literal text; the serializer has no source form for that node and writes its marker', owner: 'gate: reference links (is the syntax in the language?)' },
+  U10: { root: 'language — a task-list item (`- [ ]`, `- [x]`) has no canonical form: no form of <li> carries the checkbox', owner: 'language ruling pending' },
 };
 
 // KNOWN_FAILURES: document → command → the classes that block it.
@@ -46,6 +48,8 @@ export const KNOWN_FAILURES = {
   'packages/cli/test/fixtures/register-roundtrip/fence-in-fence.emd': { 'lift': ['S9'], 'lower': ['S9'], 'lower --markdown': ['S9'] },
   'packages/cli/test/fixtures/register-roundtrip/loose-list.emd': { 'lift': ['U2'], 'lower': ['U2'], 'lower --markdown': ['U2'] },
   'packages/cli/test/fixtures/register-roundtrip/pipe-in-section-title.emd': { 'lower': ['U8'] },
+  'packages/cli/test/fixtures/register-roundtrip/reference-link.emd': { 'lift': ['U9'], 'lower': ['U9'], 'lower --markdown': ['U9'] },
+  'packages/cli/test/fixtures/register-roundtrip/task-list.emd': { 'lift': ['U10'], 'lower': ['U10'], 'lower --markdown': ['U10'] },
   'packages/cli/test/fixtures/register-roundtrip/unknown-tag-echo.emd': { 'lift': ['X1'], 'lower': ['X1'], 'lower --markdown': ['X1'] },
   'docs-source/authoring_guide/aside.emd': { 'lift': ['S12', 'S15'], 'lower': ['S12', 'S15', 'U4'], 'lower --markdown': ['S15', 'U4'] },
   'docs-source/authoring_guide/config-options.emd': { 'lift': ['S11', 'S12'], 'lower': ['S11', 'S12'], 'lower --markdown': ['S11'] },
