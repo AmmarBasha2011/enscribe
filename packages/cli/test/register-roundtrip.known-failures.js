@@ -14,7 +14,6 @@
 //
 // CLASSES: where the root of each class lives, and who owns the fix.
 export const CLASSES = {
-  S6: { root: 'packages/cli/src/serialize-canonical.js — no case for inline HTML and error nodes', owner: '#477 (this slice)' },
   S7: { root: 'packages/cli/src/serialize-canonical.js — the markdown idiom is written for em / strong, which it does not read back as', owner: '#477 (this slice)' },
   S8: { root: 'packages/cli/src/serialize-canonical.js — the target ignores the document\'s strict mode', owner: '#477 (this slice)' },
   S10: { root: 'packages/cli/src/serialize-canonical.js — the markdown list idiom is used for lists it cannot express', owner: '#477 (this slice)' },
@@ -39,8 +38,6 @@ export const KNOWN_FAILURES = {
   'packages/enscribe/test/fixtures/context/ctx-article-complete.emd': { 'lift': ['U5'], 'lower': ['U5'], 'lower --markdown': ['U5'] },
   'packages/enscribe/test/fixtures/document-12-bare-table.emd': { 'lift': ['S11'], 'lower': ['S11'], 'lower --markdown': ['S11'] },
   'packages/enscribe/test/fixtures/document-15-bare-headings.emd': { 'lift': ['S14'], 'lower': ['S14'], 'lower --markdown': ['S14'] },
-  'packages/enscribe/test/fixtures/document-17-parser-edge-cases.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },
-  'packages/enscribe/test/fixtures/document-24-unclosed-tag-at-eof.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },
   'packages/enscribe/test/fixtures/document-27-author-structured-interface.emd': { 'lift': ['U3'], 'lower': ['U3'] },
   'packages/enscribe/test/fixtures/document-3-edge-cases.emd': { 'lower --markdown': ['S7'] },
   'packages/enscribe/test/fixtures/document-30-csv-tsv-code-handlers.emd': { 'lift': ['S13', 'S15', 'U6'], 'lower': ['S13', 'S15', 'U6'], 'lower --markdown': ['S13', 'S15', 'U6'] },
@@ -54,11 +51,8 @@ export const KNOWN_FAILURES = {
   'packages/cli/test/fixtures/register-roundtrip/fence-in-fence.emd': { 'lift': ['S9'], 'lower': ['S9'], 'lower --markdown': ['S9'] },
   'packages/cli/test/fixtures/register-roundtrip/list-idiom-limits.emd': { 'lower --markdown': ['S10'] },
   'packages/cli/test/fixtures/register-roundtrip/loose-list.emd': { 'lift': ['U2'], 'lower': ['U2'], 'lower --markdown': ['U2'] },
-  'packages/cli/test/fixtures/register-roundtrip/section5.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },
   'packages/cli/test/fixtures/register-roundtrip/semantic-emphasis.emd': { 'lower --markdown': ['S7'] },
   'packages/cli/test/fixtures/register-roundtrip/unknown-tag-echo.emd': { 'lift': ['X1'], 'lower': ['X1'], 'lower --markdown': ['X1'] },
-  'packages/cli/test/fixtures/warns-quiet.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },
-  'packages/cli/test/fixtures/warns.emd': { 'lift': ['S6'], 'lower': ['S6'], 'lower --markdown': ['S6'] },
   'docs-source/authoring_guide/aside.emd': { 'lift': ['S13', 'S12', 'S15'], 'lower': ['S13', 'S12', 'S15', 'U4'], 'lower --markdown': ['S13', 'S15', 'U4'] },
   'docs-source/authoring_guide/config-options.emd': { 'lift': ['S11', 'S12'], 'lower': ['S11', 'S12'], 'lower --markdown': ['S11'] },
   'docs-source/authoring_guide/declarations-and-metadata.emd': { 'lift': ['S13', 'S12', 'S15', 'U3'], 'lower': ['S13', 'S12', 'S15', 'U3', 'U4'], 'lower --markdown': ['S13', 'S15', 'U3', 'U4'] },
@@ -69,7 +63,7 @@ export const KNOWN_FAILURES = {
   'docs-source/authoring_guide/multi-file-documents.emd': { 'lift': ['S12', 'U3'], 'lower': ['S12', 'U3'], 'lower --markdown': ['S12', 'U3'] },
   'docs-source/authoring_guide/primary-prose.emd': { 'lower': ['U4'], 'lower --markdown': ['U4'] },
   'docs-source/authoring_guide/quotation-and-sourcing.emd': { 'lift': ['S13', 'S12', 'S15'], 'lower': ['S13', 'S12', 'S15', 'U4'], 'lower --markdown': ['S13', 'S15', 'U4'] },
-  'docs-source/authoring_guide/sigil-tag-shorthand.emd': { 'lift': ['S6', 'S13', 'S12', 'S15', 'U7'], 'lower': ['S6', 'S13', 'S12', 'S15', 'U4', 'U7'], 'lower --markdown': ['S6', 'S13', 'S12', 'S15', 'U4', 'U7'] },
+  'docs-source/authoring_guide/sigil-tag-shorthand.emd': { 'lift': ['S13', 'S12', 'S15', 'U7'], 'lower': ['S13', 'S12', 'S15', 'U4', 'U7'], 'lower --markdown': ['S13', 'S12', 'S15', 'U4', 'U7'] },
   'docs-source/authoring_guide/stores.emd': { 'lift': ['S13', 'S12', 'S15'], 'lower': ['S13', 'S12', 'S15', 'U4'], 'lower --markdown': ['S13', 'S15', 'U4'] },
   'docs-source/authoring_guide/structural-scaffolding.emd': { 'lift': ['S13', 'S12', 'S15'], 'lower': ['S13', 'S12', 'S15', 'U4'], 'lower --markdown': ['S13', 'S15', 'U4'] },
   'docs-source/design/index.emd': { 'lift': ['S11', 'U2'], 'lower': ['S11', 'U2', 'U4'], 'lower --markdown': ['S11', 'U2'] },

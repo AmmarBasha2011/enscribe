@@ -79,10 +79,33 @@ function serializeBlock(node) {
     case 'list':          return serializeList(node);
     case 'code':          return fence(node.lang, node.value ?? '');  // native fenced code
     case 'enscribeTag':   return serializeTag(node, /* block */ true);
-    default:
-      if (Array.isArray(node.children)) return serializeBlocks(node.children);
-      return '';
+    case 'enscribeTagError':
+    case 'enscribeParseError': return errorSource(node);
+    default:              return noSourceForm(node);
   }
+}
+
+/**
+ * An error node, written as the source it was read from — so the error is still there,
+ * and still visible, after a round trip (lift-lower-round-trip.md: a parse-error span is
+ * byte-preserved). core/error-nodes.js names the two shapes: one carries its `source`;
+ * the other is a long-form opener that parsed and then never closed, which keeps the
+ * tag's fields and the raw text it swallowed.
+ */
+function errorSource(node) {
+  if (typeof node.source === 'string') return node.source;
+  return `${opener(node)}>${node.content}`;
+}
+
+/**
+ * A node type this serializer has no case for. It is never dropped and never guessed at
+ * (principles.md, always-renders: nothing vanishes without a trace): a visible marker is
+ * written where the node stood, so the gap shows in the document and breaks the
+ * round-trip guard. No warning is written from here — lift and lower have no diagnostics
+ * seam, and a message that bypasses the seam is the #463 bug.
+ */
+function noSourceForm(node) {
+  return `??serializer: no source form for a "${node.type}" node??`;
 }
 
 /**
@@ -116,10 +139,11 @@ function serializeInline(nodes) {
       case 'emphasis':   out += `<i>${serializeInline(n.children)}</i>`; break;
       case 'inlineCode': out += '`' + (n.value ?? '') + '`'; break;     // opaque verbatim
       case 'break':      out += '\n'; break;
+      case 'html':       out += n.value ?? ''; break;                    // raw HTML verbatim, as at block level
       case 'enscribeTag': out += serializeTag(n, /* block */ false); break;
-      default:
-        if (Array.isArray(n.children)) out += serializeInline(n.children);
-        else if (typeof n.value === 'string') out += escapeText(n.value, true);
+      case 'enscribeTagError':
+      case 'enscribeParseError': out += errorSource(n); break;
+      default:           out += noSourceForm(n);
     }
   }
   return out;

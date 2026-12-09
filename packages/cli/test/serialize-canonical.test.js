@@ -170,6 +170,55 @@ function rawContentWithPipeSurvives() {
   return sigils;
 }
 
+// ── Totality: no node type serializes to nothing ─────────────────────────────────────────
+//
+// A node type the serializer has no case for must never vanish and must never be guessed
+// at: a visible marker naming the type is written where the node stood. Checked with types
+// that do not exist, at block and at inline position, with and without children — so the
+// rule is about "any type without a case", not about a list of known ones.
+function unknownNodeTypesLeaveAMarker() {
+  const tree = {
+    type: 'root',
+    children: [
+      { type: 'paragraph', children: [{ type: 'text', value: 'Alpha ' }, { type: 'inventedInline', value: 'x' }, { type: 'text', value: ' bravo.' }] },
+      { type: 'inventedBlock', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'Charlie.' }] }] },
+      { type: 'paragraph', children: [{ type: 'inventedInlineParent', children: [{ type: 'text', value: 'delta' }] }] },
+    ],
+  };
+  for (const target of TARGETS) {
+    const written = serializeCanonical(tree, { target });
+    for (const type of ['inventedInline', 'inventedBlock', 'inventedInlineParent']) {
+      assert.ok(written.includes(`"${type}"`), `a "${type}" node leaves a marker naming it (target ${target}): ${JSON.stringify(written)}`);
+    }
+    assert.ok(written.includes('Alpha ') && written.includes(' bravo.'), `the nodes around an unknown one are still written (target ${target})`);
+    assert.ok(!written.includes('Charlie') && !written.includes('delta'), `an unknown node's children are not guessed at (target ${target}): ${JSON.stringify(written)}`);
+  }
+}
+
+// An error node is written as the source it was read from: both shapes (core/error-nodes.js),
+// at block and at inline position.
+function errorNodesKeepTheirSource() {
+  const sources = [
+    '<aside | Alpha \\z bravo.>\n',                        // inline, inside tag content: an unknown escape (a parse error with its source)
+    '<aside | never closed\n\nand more text.\n',            // block: a pipe tag that never closes (source variant)
+    '<article>\n\nBody text with no closing tag.\n',        // block: a long-form opener that never closes (tag-fields variant)
+  ];
+  const errorNodes = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'enscribeTagError' || node.type === 'enscribeParseError') out.push(node.source ?? node.content);
+    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => errorNodes(child, out));
+    return out;
+  };
+  for (const source of sources) {
+    const before = errorNodes(liftToCanonicalMdast(source));
+    assert.ok(before.length > 0, `${JSON.stringify(source)} parses to an error node (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.deepStrictEqual(errorNodes(liftToCanonicalMdast(written)), before, `the error node of ${JSON.stringify(source)} survives serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
@@ -181,4 +230,8 @@ export function run_tests() {
   console.log('PASS: a <cite> interior survives, parsed or importer-built');
   const sigils = rawContentWithPipeSurvives();
   console.log(`PASS: raw content holding a | survives in every raw-content sigil (${sigils} sigils)`);
+  unknownNodeTypesLeaveAMarker();
+  console.log('PASS: a node type with no case leaves a visible marker (never dropped, never guessed at)');
+  errorNodesKeepTheirSource();
+  console.log('PASS: error nodes are written back as their source');
 }
