@@ -122,6 +122,65 @@ export function parseCiteInterior(rawArgs) {
   return { kind: 'items', items, malformed };
 }
 
+// ─── The writing half ────────────────────────────────────────────────────────
+//
+// Everything above READS an interior. The two functions below WRITE one, so that a tool
+// which re-serializes a document (the CLI's lift / lower) holds no knowledge of this
+// grammar: it asks this module. test/lib/cite-items.test.js checks the two halves are
+// inverses.
+
+// The term each locator label is written with: the first dotted term LOCATOR_TERMS lists
+// for it (`page` → `p.`, `section` → `sec.`). Derived, so the two cannot disagree.
+const TERM_FOR_LABEL = new Map();
+for (const [term, label] of LOCATOR_TERMS) {
+  if (term.endsWith('.') && !TERM_FOR_LABEL.has(label)) TERM_FOR_LABEL.set(label, term);
+}
+
+/**
+ * Citation items → the interior prose that `parseCiteInterior` reads back as those items:
+ * `prefix @key, term locator, suffix`, items joined by `; `.
+ *
+ * An item's `label` must be one the reader yields — a value of LOCATOR_TERMS. No other
+ * label has a term to be written with. (The CLI's serializer calls this with keys only;
+ * the locator, prefix and suffix paths are exercised by the inverse test alone.)
+ *
+ * @param {Array<{key: string, prefix?: string, locator?: string, label?: string, suffix?: string}>} items
+ * @returns {string}
+ */
+export function writeCiteInterior(items) {
+  return items.map(({ key, prefix = '', locator = '', label = '', suffix = '' }) => {
+    let item = (prefix ? prefix + ' ' : '') + '@' + key;
+    // A locator's values were joined with ", " by the reader; it takes them back apart on spaces.
+    if (locator) item += `, ${TERM_FOR_LABEL.get(label)} ${locator.split(', ').join(' ')}`;
+    // After a locator the comma ends the value, so a suffix that starts with a number is not
+    // read into it. With no locator the suffix follows the key directly: prose after a key
+    // with no comma is always a suffix, whatever it starts with.
+    if (suffix) item += (locator ? ', ' : ' ') + suffix;
+    return item;
+  }).join('; ');
+}
+
+/**
+ * The arguments region of a <cite> node, as source text.
+ *
+ * A parsed cite carries the region verbatim (`rawArgs`) and is written back exactly as it
+ * was typed — generic attributes included, and a legacy bare-key `<cite a, b>` left as it
+ * is. A synthesized cite (an importer's: keys in the @ref channel, no `rawArgs`) has its
+ * keys written as items under the grammar; its remaining attributes are generic, so the
+ * caller's own attribute writer writes them.
+ *
+ * @param {object} node - a <cite> enscribeTag
+ * @param {(node: object) => string} writeGenericAttributes - the caller's attribute writer
+ * @returns {string} the region, with its leading space ('' when the cite has no arguments)
+ */
+export function citeArgsSource(node, writeGenericAttributes) {
+  const verbatim = String(node.rawArgs ?? '').trim();
+  if (verbatim !== '') return ' ' + verbatim;
+  const keys = node.atRefs ?? [];
+  const items = keys.length > 0 ? ' ' + writeCiteInterior(keys.map((key) => ({ key }))) : '';
+  return items + writeGenericAttributes({ ...node, atRefs: [] });
+}
+
 /**
  * Merge the kwarg long form (page= / …, prefix=, suffix=) into parsed items, per the
  * spec's rules: kwargs address a SINGLE-key cite; with multiple items, or when both the

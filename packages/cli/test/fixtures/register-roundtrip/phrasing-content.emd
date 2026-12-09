@@ -1,0 +1,8 @@
+<dl>
+<dt | <kbd | Ctrl> then C>
+<dd | Copies the selection.>
+<dt | <kbd | Ctrl><kbd | V>>
+<dd | Pastes it.>
+</dl>
+
+A sentence with <abbr title="HyperText Markup Language" | <b | HTML>> in it.

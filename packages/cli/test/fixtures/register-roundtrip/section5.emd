@@ -1,0 +1,12 @@
+<data>
+<library |
+@article{k, author = {Kay, Ada}, title = {On Keys}, journal = {J. Round Trips}, year = {2020}}
+>
+</data>
+
+A <!-- hidden --> b. See <cite @k, p. 4> and <cite style=narrative @k, sec. 2, p. 9>.
+
+<$$ -numbered | a = b $$>
+
+<bibliography>
+</bibliography>

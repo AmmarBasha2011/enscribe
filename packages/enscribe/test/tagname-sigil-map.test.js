@@ -40,7 +40,7 @@ check("SIGIL_TO_TAGNAME['$$'] === 'display-math'",       SIGIL_TO_TAGNAME['$$'] 
 check("SIGIL_TO_TAGNAME['`'] === 'inline-code'",         SIGIL_TO_TAGNAME['`'] === 'inline-code');
 check("SIGIL_TO_TAGNAME['```'] === 'code-block'",        SIGIL_TO_TAGNAME['```'] === 'code-block');
 
-// --- TAGNAME_TO_SIGIL — lower direction (no current consumer; built for the future lowering pass) ---
+// --- TAGNAME_TO_SIGIL — lower direction (consumed by the CLI's serializer, packages/cli/src/serialize-canonical.js) ---
 check("TAGNAME_TO_SIGIL['section'] === '#'",             TAGNAME_TO_SIGIL['section'] === '#');
 check("TAGNAME_TO_SIGIL['sub-section'] === '##'",        TAGNAME_TO_SIGIL['sub-section'] === '##');
 check("TAGNAME_TO_SIGIL['sub-sub-section'] === '###'",   TAGNAME_TO_SIGIL['sub-sub-section'] === '###');

@@ -4,6 +4,8 @@
 // in the package `test` script.
 import { run_tests as runCliTests } from './cli.test.js';
 import { run_tests as runLiftTests } from './lift.test.js';
+import { run_tests as runRegisterRoundtripTests } from './register-roundtrip.test.js';
+import { run_tests as runSerializeCanonicalTests } from './serialize-canonical.test.js';
 import { run_tests as runPandocTests } from './pandoc-import.test.js';
 import { run_tests as runJatsImportTests } from './import.test.js';
 import { run_tests as runRoundtripComplexTests } from './roundtrip-complex.test.js';
@@ -26,6 +28,8 @@ import { run_tests as runNoStackTests } from './no-stack.test.js';
 try {
   runCliTests();
   runLiftTests();
+  runRegisterRoundtripTests(); // #477: the register round-trip law — render(t) === render(serialize(parse(t)))
+  runSerializeCanonicalTests(); // #477: the serializer's mechanisms, each bound to its single source
   runPandocTests();
   runJatsImportTests();
   runRoundtripComplexTests();

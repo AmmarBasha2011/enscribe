@@ -1,0 +1,11 @@
+<data>
+<library |
+@article{a, author = {Ames, Ann}, title = {First}, journal = {J. One}, year = {2019}}
+@article{b, author = {Bell, Bo}, title = {Second}, journal = {J. Two}, year = {2021}}
+>
+</data>
+
+Two keys in one group: <cite @a, @b>. Two items with locators: <cite see @a, ch. 3; @b, pp. 10-12>.
+
+<bibliography>
+</bibliography>

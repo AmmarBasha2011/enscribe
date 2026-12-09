@@ -1,0 +1,9 @@
+<## -numbered | A sub-section that carries a flag ##>
+
+A code block with a language:
+
+<``` python | x = 1 ```>
+
+<$$ #eqn:one -numbered | c = d $$>
+
+See <ref @eqn:one>.

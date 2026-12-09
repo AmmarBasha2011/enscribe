@@ -1,0 +1,430 @@
+// Unit bindings for the canonical serializer (#477).
+//
+// The register round-trip guard (register-roundtrip.test.js) states the law over whole
+// documents. The tests here bind single mechanisms of the serializer to their one source,
+// so that source cannot grow without the serializer following.
+import assert from 'node:assert';
+import { liftToCanonicalMdast } from '@enscribejs/enscribe';
+import { defaultEnscribeTagAttrs } from '@enscribejs/enscribe/interpreter/lib/default-tag-attrs';
+import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
+import { parseCiteInterior } from '@enscribejs/enscribe/interpreter/lib/cite-items';
+import { makeTag } from '@enscribejs/enscribe/core/tag';
+// The targets are the serializer's own list: a target added there is tested here.
+import { serializeCanonical, SERIALIZER_TARGETS as TARGETS } from '../src/serialize-canonical.js';
+
+/** Every node of a tree, in document order — through `children` and parsed tag `content`. */
+function* nodesOf(node) {
+  if (!node || typeof node !== 'object') return;
+  yield node;
+  for (const key of ['children', 'content']) if (Array.isArray(node[key])) for (const child of node[key]) yield* nodesOf(child);
+}
+const isTag = (node) => node.type === 'enscribeTag';
+const isError = (node) => node.type === 'enscribeTagError' || node.type === 'enscribeParseError';
+
+/** The first enscribeTag named `tagname` in a lift tree (document order). */
+const findTag = (tree, tagname) => [...nodesOf(tree)].find((node) => isTag(node) && node.tagname === tagname) ?? null;
+
+// ── Attributes: every field of a tag node survives every form ────────────────────────────
+//
+// `defaultEnscribeTagAttrs()` is the single statement of a tag node's attribute block. Each
+// of its fields is either an attribute the serializer writes (one sample below) or is named
+// in NOT_AN_ATTRIBUTE with the reason. A field added to the factory lands in neither list
+// and fails here — so a new field cannot be added without the serializer handling it or
+// this file saying why it need not.
+const ATTRIBUTE_SAMPLES = {
+  id:         ['#key'],
+  classes:    ['.wide', '.wide .tall'],
+  atRefs:     ['@fig:one'],
+  positional: ['python', '[one, two]', 'python [one, "two, three"] last'], // a word; a bracketed list; both
+  kwargs:     ['width=50%'],
+  booleans:   ['-numbered', '+wide -numbered'],
+};
+// Every field at once: the first sample of each.
+const ALL_FIELDS_SAMPLE = Object.values(ATTRIBUTE_SAMPLES).map((samples) => samples[0]).join(' ');
+const NOT_AN_ATTRIBUTE = {
+  rawArgs:     'the verbatim source text of the attributes above, kept for tags whose arguments are their own language (cite)',
+  selfClosing: 'the form the tag was written in (`<tag />`), not an attribute of it',
+};
+
+// Every form a tag can be written in, with ATTRS marking where its attributes go: the three
+// named forms, and the sigil form of every tag the cipher map gives a sigil.
+const NAMED_FORMS = [
+  { tagname: 'aside', source: '<aside ATTRS | Alpha bravo.>\n' },
+  { tagname: 'aside', source: '<aside ATTRS>\nAlpha bravo.\n\nCharlie delta.\n</aside>\n' },
+  { tagname: 'hr',    source: 'Alpha.\n\n<hr ATTRS />\n\nBravo.\n' },
+];
+const SIGIL_FORMS = Object.entries(TAGNAME_TO_SIGIL).map(([tagname, sigil]) => ({
+  tagname,
+  source: `Alpha.\n\n<${sigil} ATTRS | bravo ${sigil}>\n\nCharlie.\n`,
+}));
+
+const attributeBlock = (node) =>
+  Object.fromEntries(Object.keys(defaultEnscribeTagAttrs()).filter((f) => !(f in NOT_AN_ATTRIBUTE)).map((f) => [f, node[f]]));
+
+/** Is the attribute field `field` of a tag node filled in? (id: not null; the others: not empty.) */
+const isSet = (node, field) => (node[field] !== null && typeof node[field] === 'object' ? Object.keys(node[field]).length > 0 : node[field] != null);
+
+function attributeFieldsSurviveEveryForm() {
+  for (const field of Object.keys(defaultEnscribeTagAttrs())) {
+    assert.ok(field in ATTRIBUTE_SAMPLES || field in NOT_AN_ATTRIBUTE,
+      `tag-node field "${field}" is new: the serializer must write it (add a sample here) or this file must say why it is not an attribute`);
+  }
+  let checks = 0;
+  const cases = [
+    ...Object.entries(ATTRIBUTE_SAMPLES).flatMap(([field, samples]) => samples.map((sample) => ({ fields: [field], sample }))),
+    { fields: Object.keys(ATTRIBUTE_SAMPLES), sample: ALL_FIELDS_SAMPLE },
+  ];
+  for (const { fields, sample } of cases) {
+    for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
+      const before = findTag(liftToCanonicalMdast(source.replace('ATTRS', sample)), tagname);
+      assert.ok(before, `sample source for <${tagname}> with ${sample} parses to a <${tagname}> node`);
+      for (const field of fields) assert.ok(isSet(before, field), `${sample} on <${tagname}> parses into the node's ${field} (the premise of this test)`);
+      for (const target of TARGETS) {
+        const written = serializeCanonical(liftToCanonicalMdast(source.replace('ATTRS', sample)), { target });
+        const after = findTag(liftToCanonicalMdast(written), tagname);
+        assert.ok(after, `<${tagname}> with ${sample} is still a <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
+        assert.deepStrictEqual(attributeBlock(after), attributeBlock(before),
+          `${fields.join(' + ')} (${sample}) on <${tagname}> survives serializing to ${target}: ${JSON.stringify(written)}`);
+        checks++;
+      }
+    }
+  }
+  return checks;
+}
+
+// A flag has a second home: the gate keeps some flags in `kwargs` as real booleans (a
+// structured child's `+corresponding`). It must come back as a flag, not as `name=true`.
+function flagKeptInKwargsSurvives() {
+  const source = '<meta>\n<author +corresponding | Ada Lovelace>\n</meta>\n\nAlpha.\n';
+  const before = findTag(liftToCanonicalMdast(source), 'author');
+  assert.strictEqual(before.kwargs.corresponding, true, 'the gate keeps +corresponding in kwargs as a boolean (the premise of this test)');
+  for (const target of TARGETS) {
+    const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+    const after = findTag(liftToCanonicalMdast(written), 'author');
+    assert.deepStrictEqual(attributeBlock(after), attributeBlock(before), `a boolean-valued kwarg survives serializing to ${target}: ${JSON.stringify(written)}`);
+  }
+}
+
+// ── Attribute values: whatever the value, it reads back as itself ────────────────────────
+//
+// A value stands in one of two places: after `name=`, or as an item of a bracketed list
+// (`[a, b]`). In each the serializer writes it bare when the grammar reads the bare spelling
+// back, and quoted otherwise; it asks the grammar's parser rather than keeping a copy of
+// its rules. The values below sit on both sides of that line, and the spelling is checked
+// too: a serializer that quoted everything would read back correctly and still be wrong
+// (bare is the house style of canonical output). (Not here: a value holding a newline, or
+// both quote characters. Quoted values have no escape, so the grammar has no spelling for
+// them at all — a grammar gap, not a serializer one.)
+const AWKWARD_VALUES = {
+  bareAfterEquals: ['plain', '50%', '3', 'true', 'α', 'a=b', 'a/', 'a\\b', 'a\\', '#sec', '.cls', './next.html'],
+  quotedAfterEquals: ['@fig:x', '-neg', '+pos', '[x]', 'a]b', 'a,b', 'a b', 'a|b', 'a>b', 'a<b', '',
+    "it's", 'say "hi"', 'https://example.org/a,b?c=d&e=f'],
+};
+const ALL_AWKWARD_VALUES = Object.values(AWKWARD_VALUES).flat();
+const isQuoted = (written, value) => written.includes(`"${value}"`) || written.includes(`'${value}'`);
+
+function attributeValuesReadBack() {
+  let checks = 0;
+  for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
+    for (const value of ALL_AWKWARD_VALUES) {
+      const tree = liftToCanonicalMdast(source.replace('ATTRS', 'width=PLACEHOLDER'));
+      findTag(tree, tagname).kwargs.width = value;
+      for (const target of TARGETS) {
+        const written = serializeCanonical(tree, { target });
+        const after = findTag(liftToCanonicalMdast(written), tagname);
+        assert.ok(after, `the <${tagname}> carrying width=${JSON.stringify(value)} is still a tag after serializing to ${target}: ${JSON.stringify(written)}`);
+        assert.deepStrictEqual(attributeBlock(after), { ...attributeBlock(findTag(tree, tagname)) },
+          `attribute value ${JSON.stringify(value)} on <${tagname}> reads back as itself after serializing to ${target}: ${JSON.stringify(written)}`);
+        assert.strictEqual(isQuoted(written, value), AWKWARD_VALUES.quotedAfterEquals.includes(value),
+          `attribute value ${JSON.stringify(value)} is written ${AWKWARD_VALUES.quotedAfterEquals.includes(value) ? 'quoted' : 'bare'} (target ${target}): ${JSON.stringify(written)}`);
+        checks++;
+      }
+    }
+  }
+  return checks;
+}
+
+// The same values as the items of one bracketed list — each with an item after it, which is
+// where a bare item can go wrong (`a\` before a `,` would read as an escaped comma).
+function listItemsReadBack() {
+  const items = [...ALL_AWKWARD_VALUES, 'last'];
+  for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
+    const tree = liftToCanonicalMdast(source.replace('ATTRS', '[x]'));
+    assert.deepStrictEqual(findTag(tree, tagname).positional, [['x']], `[x] on <${tagname}> parses to one list positional (the premise of this test)`);
+    findTag(tree, tagname).positional = ['word', items];
+    for (const target of TARGETS) {
+      const written = serializeCanonical(tree, { target });
+      const after = findTag(liftToCanonicalMdast(written), tagname);
+      assert.ok(after, `the <${tagname}> carrying a bracketed list is still a tag after serializing to ${target}: ${JSON.stringify(written)}`);
+      assert.deepStrictEqual(attributeBlock(after), { ...attributeBlock(findTag(tree, tagname)) },
+        `a bracketed list reads back item for item on <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+    assert.ok(serializeCanonical(tree).includes('[plain, 50%, '), `items the grammar reads bare are written bare: ${JSON.stringify(serializeCanonical(tree))}`);
+  }
+  return items.length;
+}
+
+// ── A tag whose arguments are their own language: <cite> ─────────────────────────────────
+//
+// The interior of a <cite> is written by the module that reads it (cite-items.js; its own
+// test checks the two halves are inverses). What is bound here is that the serializer goes
+// through it for BOTH shapes of cite node: a parsed one (the interior verbatim) and one an
+// importer built (keys in the @ref channel, no verbatim interior).
+function citeInteriorsSurvive() {
+  const keysRead = (source) => {
+    const cite = findTag(liftToCanonicalMdast(source), 'cite');
+    return parseCiteInterior(cite.rawArgs).items.map((item) => [item.key, item.label, item.locator]);
+  };
+  // The node the importers build (jats-import/index.js citeNode): the factory's tag with
+  // the keys in the @ref channel, null content, and no `rawArgs` field at all.
+  const importerCite = { ...makeTag('cite'), atRefs: ['a', 'b'], content: null };
+  assert.ok(!('rawArgs' in importerCite), 'an importer-built cite has no verbatim interior (the premise of this test)');
+  const imported = { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'See ' }, importerCite, { type: 'text', value: '.' }] }] };
+  for (const target of TARGETS) {
+    const parsed = 'See <cite see @a, ch. 3; @b, pp. 10-12>.\n';
+    const written = serializeCanonical(liftToCanonicalMdast(parsed), { target });
+    assert.deepStrictEqual(keysRead(written), keysRead(parsed), `a parsed cite keeps its items after serializing to ${target}: ${JSON.stringify(written)}`);
+
+    const synthesized = serializeCanonical(imported, { target });
+    assert.deepStrictEqual(keysRead(synthesized).map(([key]) => key), ['a', 'b'],
+      `an importer-built two-key cite reads back as two items after serializing to ${target}: ${JSON.stringify(synthesized)}`);
+  }
+}
+
+// ── A `|` inside raw sigil content ───────────────────────────────────────────────────────
+//
+// In a sigil form the first `|` separates attributes from content. Raw content (math, code)
+// that holds a `|` of its own must therefore come back with the separator written ahead of
+// it. Checked for every sigil whose content is raw text — taken from the cipher map, so a
+// sigil added there is covered here.
+function rawContentWithPipeSurvives() {
+  let sigils = 0;
+  for (const [tagname, sigil] of Object.entries(TAGNAME_TO_SIGIL)) {
+    const source = `Alpha.\n\n<${sigil} | a|b ${sigil}>\n\nCharlie.\n`;
+    const before = findTag(liftToCanonicalMdast(source), tagname);
+    if (typeof before.content !== 'string') continue; // a section sigil: its content is a parsed title
+    sigils++;
+    assert.ok(before.content.includes('a|b'), `<${sigil} | a|b ${sigil}> parses to raw content holding the pipe (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      const after = findTag(liftToCanonicalMdast(written), tagname);
+      assert.ok(after, `<${tagname}> is still a <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
+      assert.strictEqual(after.content, before.content, `raw content holding a | survives in the ${sigil} sigil, target ${target}: ${JSON.stringify(written)}`);
+      assert.deepStrictEqual(attributeBlock(after), attributeBlock(before), `…and gains no attribute, target ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+  return sigils;
+}
+
+// ── Totality: no node type serializes to nothing ─────────────────────────────────────────
+//
+// A node type the serializer has no case for must never vanish and must never be guessed
+// at: a visible marker naming the type is written where the node stood. Checked with types
+// that do not exist, at block and at inline position, with and without children — so the
+// rule is about "any type without a case", not about a list of known ones.
+function unknownNodeTypesLeaveAMarker() {
+  const tree = {
+    type: 'root',
+    children: [
+      { type: 'paragraph', children: [{ type: 'text', value: 'Alpha ' }, { type: 'inventedInline', value: 'x' }, { type: 'text', value: ' bravo.' }] },
+      { type: 'inventedBlock', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'Charlie.' }] }] },
+      { type: 'paragraph', children: [{ type: 'inventedInlineParent', children: [{ type: 'text', value: 'delta' }] }] },
+    ],
+  };
+  for (const target of TARGETS) {
+    const written = serializeCanonical(tree, { target });
+    for (const type of ['inventedInline', 'inventedBlock', 'inventedInlineParent']) {
+      assert.ok(written.includes(`"${type}"`), `a "${type}" node leaves a marker naming it (target ${target}): ${JSON.stringify(written)}`);
+    }
+    assert.ok(written.includes('Alpha ') && written.includes(' bravo.'), `the nodes around an unknown one are still written (target ${target})`);
+    assert.ok(!written.includes('Charlie') && !written.includes('delta'), `an unknown node's children are not guessed at (target ${target}): ${JSON.stringify(written)}`);
+  }
+}
+
+// Tag content that holds a block is written in the long form — the one form that holds
+// blocks — whatever else it holds. (No parser output mixes bare text with a block; a tree
+// built by hand, or by an importer, can.)
+function contentHoldingABlockTakesTheLongForm() {
+  const paragraph = (value) => ({ type: 'paragraph', children: [{ type: 'text', value }] });
+  const list = { type: 'list', ordered: false, children: [{ type: 'listItem', children: [paragraph('one')] }] };
+  const tree = { type: 'root', children: [makeTag('aside', [{ type: 'text', value: 'Alpha' }, list])] };
+  for (const target of TARGETS) {
+    const written = serializeCanonical(tree, { target });
+    assert.ok(written.includes('Alpha') && written.includes('one'), `text and a list in one tag are both written (target ${target}): ${JSON.stringify(written)}`);
+    assert.ok(!written.includes('??serializer'), `…and the list is not pushed into pipe form, where it has no source form (target ${target}): ${JSON.stringify(written)}`);
+  }
+}
+
+// An error node is written as the source it was read from: both shapes (core/error-nodes.js),
+// at block and at inline position.
+function errorNodesKeepTheirSource() {
+  const sources = [
+    '<aside | Alpha \\z bravo.>\n',                        // inline, inside tag content: an unknown escape (a parse error with its source)
+    'Alpha <u | \\z> bravo.\n',                            // the same error as the WHOLE content of a tag inside a paragraph
+    '<meta>\n<title | \\z>\n</meta>\n\nAlpha.\n',          // …and of a tag at block position (it is an error only in pipe content)
+    '<aside | never closed\n\nand more text.\n',            // block: a pipe tag that never closes (source variant)
+    '<article>\n\nBody text with no closing tag.\n',        // block: a long-form opener that never closes (tag-fields variant)
+  ];
+  const errorNodes = (tree) => [...nodesOf(tree)].filter(isError).map((node) => node.source ?? node.content);
+  for (const source of sources) {
+    const before = errorNodes(liftToCanonicalMdast(source));
+    assert.ok(before.length > 0, `${JSON.stringify(source)} parses to an error node (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.deepStrictEqual(errorNodes(liftToCanonicalMdast(written)), before, `the error node of ${JSON.stringify(source)} survives serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+}
+
+// ── Strict mode: nothing is written in a register the document has switched off ──────────
+//
+// A document says which registers it reads (`<config strict-mode=…>`). Whatever target is
+// asked for, the output must still be read as the same tags by that same document. Checked
+// for every strict mode against every target.
+function everyTargetIsReadInEveryStrictMode() {
+  // What a document holds, as far as this test compares it: each tag with its attributes
+  // and its raw content, and each list with its kind and length.
+  const shape = (tree) => [...nodesOf(tree)].filter((node) => isTag(node) || node.type === 'list').map((node) => (isTag(node)
+    ? { tag: node.tagname, ...attributeBlock(node), raw: typeof node.content === 'string' ? node.content : null }
+    : { list: node.ordered === true ? 'ordered' : 'bullet', items: node.children.length }));
+  for (const mode of ['off', 'sigil', 'canonical']) {
+    // A raw-content sigil is in the sample where the mode reads sigils at all.
+    const math = mode === 'canonical' ? '' : ', and <$ a^2 | b $> too';
+    const source = `<config strict-mode=${mode} />\n\n<section #s1 .wide | A title>\n\nSome <b | bold> and <i | italic> text${math}.\n\n` +
+      '<sub-section | Deeper>\n\n<list ordered>\n<li> one\n<li> two\n</list>\n\n<list>\n<li> three\n</list>\n';
+    const before = shape(liftToCanonicalMdast(source));
+    const tags = before.map((entry) => entry.tag ?? 'list');
+    for (const expected of ['section', 'sub-section', 'b', 'i', 'list', ...(math ? ['inline-math'] : [])]) {
+      assert.ok(tags.includes(expected), `the strict-mode=${mode} sample parses to a ${expected} (the premise of this test): ${JSON.stringify(tags)}`);
+    }
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.deepStrictEqual(shape(liftToCanonicalMdast(written)), before,
+        `a strict-mode=${mode} document still reads its own ${target} output as the same tags and lists: ${JSON.stringify(written)}`);
+    }
+  }
+}
+
+// ── Lists: the markdown idiom is used only for a list it can hold ────────────────────────
+//
+// Whatever arguments a list carries, whatever sits next to it and whatever is nested in it,
+// the lists read back after serializing are the lists that went in: same count, same
+// nesting depth, same kind, same start, same marker, same direction, same items with the
+// same text. Under the markdown target this is the idiom's limit (round-trip law 6); under
+// the other two it is the `<list>` form itself.
+function listsSurviveWhateverTheyCarry() {
+  // (Its own recursion, not nodesOf: it needs each list's nesting depth.)
+  const ownText = (node) => (node.type === 'list' ? '' : node.type === 'text' ? node.value : (node.children ?? []).map(ownText).join(''));
+  const signature = (node, depth = 0, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    const isList = node.type === 'list';
+    if (isList) {
+      out.push({ depth, ordered: node.ordered === true, start: node.start ?? null, style: node.data?.hProperties?.style ?? null,
+        reversed: Boolean(node.data?.hProperties?.reversed), items: node.children.map(ownText) });
+    }
+    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => signature(child, depth + (isList ? 1 : 0), out));
+    return out;
+  };
+  const items = '<li> one\n<li> two\n';
+  const nested = (outer, inner) => `<list${outer}>\n<li> one\n${inner}<li> two\n</list>\n`;
+  const sources = {
+    'plain':                 `<list>\n${items}</list>\n`,
+    'ordered':               `<list ordered>\n${items}</list>\n`,
+    'ordered start':         `<list ordered start=3>\n${items}</list>\n`,
+    'marker':                `<list marker=square>\n${items}</list>\n`,
+    'ordered marker':        `<list ordered marker=lower-roman>\n${items}</list>\n`,
+    'reversed':              `<list ordered reversed>\n${items}</list>\n`,
+    'everything':            `<list ordered marker=lower-roman start=3 reversed>\n${items}</list>\n`,
+    'two bullet lists':      `<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n`,
+    'two ordered lists':     `<list ordered>\n${items}</list>\n\n<list ordered>\n<li> three\n</list>\n`,
+    'three bullet lists':    `<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n\n<list>\n<li> four\n</list>\n`,
+    'ordered then bullets':  `<list ordered>\n${items}</list>\n\n<list>\n<li> three\n</list>\n`,
+    'lists in a tag':        `<aside>\n<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n</aside>\n`,
+    'nested, both plain':                 nested('', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'plain nested in a marker list':      nested(' marker=square', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'marker list nested in a plain list': nested('', '<list marker=square>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'two nested lists in one item':       nested('', '<list>\n<li> inner a\n</list>\n<list>\n<li> inner b\n</list>\n'),
+    'two nested lists in a marker list':  nested(' marker=square', '<list>\n<li> inner a\n</list>\n<list>\n<li> inner b\n</list>\n'),
+    'three levels in a marker list':      nested(' marker=square', '<list>\n<li> inner a\n<list ordered>\n<li> deep\n</list>\n</list>\n'),
+    'nested in an ordered list':          nested(' ordered', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'nested in an ordered list from 10':  nested(' ordered start=10', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'reversed nested in an ordered list': nested(' ordered', '<list ordered reversed>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'a second paragraph in an item':      nested('', '\nmore of one\n'),
+    'a second paragraph, ordered':        nested(' ordered', '\nmore of one\n'),
+    'a tag in an ordered item':           nested(' ordered', '\n<aside>\nAlpha.\n\nBravo.\n</aside>\n'),
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    const before = signature(liftToCanonicalMdast(source));
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.deepStrictEqual(signature(liftToCanonicalMdast(written)), before, `lists (${name}) read back the same after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+
+  // "Next to" means next to in the output: a node that writes nothing between two lists
+  // does not keep them apart. (No parser output holds an empty paragraph; a built tree can.)
+  const list = (value) => ({ type: 'list', ordered: false, children: [{ type: 'listItem', children: [{ type: 'paragraph', children: [{ type: 'text', value }] }] }] });
+  const tree = { type: 'root', children: [list('one'), { type: 'paragraph', children: [] }, list('two')] };
+  for (const target of TARGETS) {
+    const written = serializeCanonical(tree, { target });
+    assert.strictEqual(signature(liftToCanonicalMdast(written)).length, 2, `two lists with a node that writes nothing between them stay two lists (target ${target}): ${JSON.stringify(written)}`);
+  }
+  return Object.keys(sources).length;
+}
+
+// ── Angle brackets and pipes in text, inside tag content ─────────────────────────────────
+//
+// Text that holds `<`, `>` or `|` must read back as the same text wherever it sits: in pipe
+// content, in nested tags, in a title (named, sigil and markdown forms), in a list item.
+// (One place is left out: a `|` in a section title. In the sigil form the parser takes even
+// an escaped `|` for the attribute separator — a parser root, registered as class U8 with
+// its own fixture in the round-trip guard. The title sample below holds brackets only.)
+function bracketsAndPipesInTextSurvive() {
+  const text = (tree) => [...nodesOf(tree)].filter((node) => node.type === 'text').map((node) => node.value).join('');
+  const brackets = 'the tag &lt;aside&gt; holds 1 &lt; 2 &gt; 0';
+  const prose = `${brackets} and a \\| b`;
+  const sources = [
+    `Alpha ${prose}.\n`,
+    `<aside | Alpha ${prose}.>\n`,
+    `<aside | Alpha <b | ${prose}> bravo.>\n`,
+    `<aside>\nAlpha ${prose}.\n\nCharlie <i | ${prose}>.\n</aside>\n`,
+    `<section | Title: ${brackets}>\n\nBody.\n`,
+    `<list>\n<li> ${prose}\n<li> two\n</list>\n`,
+  ];
+  for (const source of sources) {
+    const before = text(liftToCanonicalMdast(source));
+    assert.ok(before.includes('<aside>') && before.includes('2 > 0'), `${JSON.stringify(source)} parses to text holding the brackets (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.strictEqual(text(liftToCanonicalMdast(written)), before, `text holding < > | reads back the same after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+  return sources.length;
+}
+
+export function run_tests() {
+  const checks = attributeFieldsSurviveEveryForm();
+  console.log(`PASS: every tag-node attribute field survives every tag form (${checks} sample × form × target checks)`);
+  flagKeptInKwargsSurvives();
+  console.log('PASS: a flag the gate keeps in kwargs is written back as a flag');
+  const valueChecks = attributeValuesReadBack();
+  console.log(`PASS: attribute values read back as themselves, bare where the grammar reads them bare (${ALL_AWKWARD_VALUES.length} values × form × target = ${valueChecks} checks)`);
+  const listItems = listItemsReadBack();
+  console.log(`PASS: a bracketed-list positional reads back item for item, in every form (${listItems} items)`);
+  citeInteriorsSurvive();
+  console.log('PASS: a <cite> interior survives, parsed or importer-built');
+  const sigils = rawContentWithPipeSurvives();
+  console.log(`PASS: raw content holding a | survives in every raw-content sigil (${sigils} sigils)`);
+  unknownNodeTypesLeaveAMarker();
+  console.log('PASS: a node type with no case leaves a visible marker (never dropped, never guessed at)');
+  contentHoldingABlockTakesTheLongForm();
+  console.log('PASS: tag content that holds a block is written in the long form');
+  errorNodesKeepTheirSource();
+  console.log('PASS: error nodes are written back as their source');
+  everyTargetIsReadInEveryStrictMode();
+  console.log('PASS: every target is written in a register the document reads (3 strict modes × 3 targets)');
+  const lists = listsSurviveWhateverTheyCarry();
+  console.log(`PASS: lists read back the same whatever arguments and neighbours they have (${lists} shapes × 3 targets)`);
+  const places = bracketsAndPipesInTextSurvive();
+  console.log(`PASS: text holding < > | reads back the same wherever it sits (${places} places × 3 targets)`);
+}

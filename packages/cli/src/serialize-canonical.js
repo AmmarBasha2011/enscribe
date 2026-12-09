@@ -1,52 +1,71 @@
-// Canonical-Enscribe serializer for `enscribe lift`.
+// The Enscribe serializer: a lift tree (liftToCanonicalMdast) back to source, in one of
+// three registers.
 //
-// Walks the post-normalize mdast tree (from liftToCanonicalMdast) and emits
-// equivalent Enscribe source in canonical named-tag form. The output, re-parsed
-// and re-normalized, reproduces the same tree (round-trip fidelity) for common
-// documents; pathological edge cases (see the LIMITATIONS notes below) may need
-// manual cleanup.
+//   enscribe lift              → target 'canonical'  (named tags)
+//   enscribe lower             → target 'shorthand'  (sigils where a tag has one)
+//   enscribe lower --markdown  → target 'markdown'   (markdown idioms where one exists)
+//   the importers' --emd       → target 'canonical'
 //
-// Three deviations from "pure named tags", all forced by round-trip fidelity —
-// the named form of these would NOT re-parse to the same tree, so the canonical
-// form that DOES round-trip is used instead:
+// THE CONTRACT is the register round-trip law (notes/specs/lift-lower-round-trip.md):
+// rendering the output gives the same eHTML as rendering the source; the output is a
+// fixed point of itself; and re-parsing it adds no error node. The law is stated, and run
+// over every document in the repository, by test/register-roundtrip.test.js.
 //
-//   1. inline / display math → the `<$ … $>` / `<$$ … $$>` sigils, and inline
-//      code / code blocks → the `` <`…`> `` / `<``` … ```>` sigils. These tags'
-//      content is OPAQUE, but their canonical *names* (`inline-math`, `code-block`,
-//      …) are not registered as opaque content handlers (only the sigils are), so
-//      `<inline-math>x^2</inline-math>` re-parses as prose and loses the math.
-//      The sigils are the canonical Enscribe forms for these opaque elements.
-//   2. Lists re-emit as the canonical `<list>` / `<li>` open-marker construct
-//      (notes/specs/lists.md); the `markdown` target keeps the bare `- item` /
-//      `1. item` idiom.
-//   3. Markdown links de-lift to `<span>` during normalization (Enscribe has no
-//      markdown-link form); the span's literal text is preserved.
+// Where the law does not hold today is not hedged here. Every known break is an entry in
+// test/register-roundtrip.known-failures.js, with its class, where that class's root
+// lives and who owns the fix. Some classes have their root in this file and wait for
+// their own work; each is noted at its place below (escapeText, fence, the markdown
+// idioms in serializeTag). The others are rooted in the parser, the gate or the language.
+// Nothing in this file compensates for any of them.
+//
+// How a node is written is read from the node wherever the node says it:
+//   - its attributes: one writer (attrs), bound by test to the tag-node factory;
+//   - its sigil: the cipher map (TAGNAME_TO_SIGIL);
+//   - raw-text content (a string): the sigil if the tag has one, else the long form;
+//   - parsed content: pipe form or long form, from its children and from where the tag sits;
+//   - a shorter form (a sigil, a markdown idiom): only when it reads back as the same node
+//     (round-trip law 6), and only in a register the document's strict mode reads.
+// Four things are still keyed on a tag's name, because the node does not say them:
+//   - the section tags (SECTION_TAGS, the interpreter's own list): their content is a title;
+//   - the apparatus containers (BLOCK_CONTAINER_TAGS): always the multi-line long form;
+//   - `b`, `i`, `s`: the tags the gate reads the markdown emphasis idioms as. The gate
+//     exports no table of that pairing, so serializeTag repeats it by hand;
+//   - `cite`: its arguments are their own language (ARGUMENT_INTERIORS).
+//
+// Not everything is written in named tags, even under 'canonical', because the named form
+// would not read back as the same node:
+//   1. A raw-text tag that has a sigil (math, code) is written in the sigil. The named
+//      forms (`<inline-math>…</inline-math>`) are not raw-text tags to the parser, so
+//      they read back as prose.
+//   2. What the gate leaves in markdown shape is written in markdown in every target: a
+//      fenced code block and a thematic break (`---`).
+// Lists are written as the canonical `<list>` / `<li>` construct (notes/specs/lists.md);
+// the 'markdown' target uses the `- item` / `1. item` idiom where it can hold the list.
 
-// Section tagnames + their depths derive from the interpreter's single source (#224),
-// so the serializer can never disagree with the parser/interpreter on the section ladder.
-import { SECTION_TAGNAMES, SECTION_DEPTH_MAP } from '@enscribejs/enscribe/interpreter/lib/section-kinds';
-
-// Tags whose content is opaque and round-trips via their named long form
-// (these names ARE registered opaque handlers). Emitted verbatim, no escaping.
-// #22 slice 3: `diagram` is the canonical host for the external diagram engines
-// (the legacy `mermaid`/`abc` tags are now gate shorthands → `<diagram …>`), so
-// the serializer must treat `<diagram mermaid | …>` as opaque-named — its
-// content (Mermaid `-->`, etc.) needs the truly-opaque long form to round-trip.
-const OPAQUE_NAMED = new Set(['table', 'library', 'diagram', 'mermaid', 'abc', 'math', 'csv', 'tsv', 'matrix', 'cases', 'align', 'eqnarray']);
+// Section tagnames derive from the interpreter's single source (#224), so the serializer
+// can never disagree with the parser/interpreter on the section ladder.
+import { SECTION_TAGNAMES } from '@enscribejs/enscribe/interpreter/lib/section-kinds';
+// A tag's sigil comes from the cipher map (DESIGN.md §"Lift and lower": its tagname → sigil
+// direction is this pass's). No sigil is spelled out by hand in this file.
+import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
+// The grammar's generated parser: asked which attribute values read back bare (grammarReads).
+import { parse as parseTag } from '@enscribejs/enscribe/parser/generated/parser';
+// The <cite> interior grammar's own writer (see ARGUMENT_INTERIORS).
+import { citeArgsSource } from '@enscribejs/enscribe/interpreter/lib/cite-items';
+// The document's strict mode: which registers it reads (shortestRegisterRead).
+import { detectStrictMode } from '@enscribejs/enscribe';
 
 // Structural section tags: title lives in `content`; body is a sibling. Derived from
-// the interpreter's SECTION_TAGNAMES / SECTION_DEPTH_MAP (a Map → plain object here).
+// the interpreter's SECTION_TAGNAMES.
 const SECTION_TAGS = new Set(SECTION_TAGNAMES);
-const SECTION_LEVEL = Object.fromEntries(SECTION_DEPTH_MAP);
 
 // Apparatus containers serialized as multi-line long form holding block children.
 const BLOCK_CONTAINER_TAGS = new Set(['data', 'config', 'meta', 'bibliography']);
 
-// Output register, set per-call (synchronous; no concurrency). Drives the
-// form-selection deviations of `enscribe lower`:
-//   'canonical' — pure named tags (the `lift` default; round-trip-faithful).
+// Output register, set per-call (synchronous; no concurrency):
+//   'canonical' — named tags (the `lift` default).
 //   'shorthand' — section sigils (`<# T #>`) where they exist; else canonical.
-//   'markdown'  — markdown heading / bold / italic / strike where they exist;
+//   'markdown'  — markdown heading / bold / italic / strike / list where they exist;
 //                 else shorthand/canonical (Enscribe-only elements stay).
 let TARGET = 'canonical';
 
@@ -56,35 +75,90 @@ let TARGET = 'canonical';
  * @param {{ target?: 'canonical'|'shorthand'|'markdown' }} [opts]
  */
 export function serializeCanonical(tree, { target = 'canonical' } = {}) {
-  TARGET = target;
+  TARGET = shortestRegisterRead(target, detectStrictMode(tree));
   const body = serializeBlocks(tree.children ?? []);
   return body.replace(/\n+$/, '') + '\n';
+}
+
+// The targets, from the canonical register down to the shortest — the one list of them
+// (the tests take theirs from here) — and for each strict mode the shortest one a document
+// in that mode still reads. A strict mode is named for the loosest register it interprets
+// (strict-mode.md): `canonical` reads named tags only, `sigil` reads sigils too, `off`
+// reads everything.
+export const SERIALIZER_TARGETS = Object.freeze(['canonical', 'shorthand', 'markdown']);
+const SHORTEST_TARGET_READ = { canonical: 'canonical', sigil: 'shorthand', off: 'markdown' };
+
+/**
+ * The target to write: the one asked for, but no shorter than the document reads. A
+ * shorter form written into a document that has switched its register off would be
+ * literal text there — the laws hold regardless of strict mode
+ * (lift-lower-round-trip.md), so such a document keeps the longer form.
+ */
+function shortestRegisterRead(target, strictMode) {
+  const asked = SERIALIZER_TARGETS.indexOf(target);
+  const read = SERIALIZER_TARGETS.indexOf(SHORTEST_TARGET_READ[strictMode]);
+  return SERIALIZER_TARGETS[Math.min(asked, read)];
 }
 
 /** Join block-level nodes with blank lines. */
 function serializeBlocks(nodes) {
   const parts = [];
+  let previous; // the last node that wrote something: what this one will stand next to
   for (const n of nodes) {
-    const s = serializeBlock(n);
-    if (s != null && s.length > 0) parts.push(s);
+    const s = serializeBlock(n, previous);
+    if (s != null && s.length > 0) { parts.push(s); previous = n; }
   }
   return parts.join('\n\n');
 }
 
-function serializeBlock(node) {
+function serializeBlock(node, previousSibling) {
   switch (node.type) {
     case 'paragraph':     return serializeInline(node.children ?? []);
     case 'text':          return escapeText(node.value ?? '', false); // stray top-level text
     case 'thematicBreak': return '---';
-    case 'html':          return node.value ?? '';                    // raw HTML verbatim
-    case 'blockquote':    return serializeBlockquote(node);
-    case 'list':          return serializeList(node);
+    // A native blockquote is written by the tag writer, as the `<blockquote>` tag it reads
+    // back as: one rule for both, so lift is idempotent by construction.
+    case 'blockquote':    return serializeTag({ tagname: 'blockquote', content: node.children ?? [] }, /* block */ true);
+    case 'list':          return serializeList(node, previousSibling);
     case 'code':          return fence(node.lang, node.value ?? '');  // native fenced code
     case 'enscribeTag':   return serializeTag(node, /* block */ true);
-    default:
-      if (Array.isArray(node.children)) return serializeBlocks(node.children);
-      return '';
+    default:              return serializeAnywhere(node);
   }
+}
+
+/** The nodes written the same way wherever they stand: between paragraphs or inside one. */
+function serializeAnywhere(node) {
+  switch (node.type) {
+    case 'html':               return node.value ?? ''; // raw HTML verbatim
+    case 'enscribeTagError':
+    case 'enscribeParseError': return errorSource(node);
+    default:                   return noSourceForm(node);
+  }
+}
+
+/**
+ * An error node, written back as source — so the error is still there, and still visible,
+ * after a round trip (lift-lower-round-trip.md: a parse-error span is byte-preserved).
+ * core/error-nodes.js names the two shapes. One carries its `source` and is written byte
+ * for byte. The other is a long-form opener that parsed and then never closed: it keeps
+ * the tag's fields and the raw text it swallowed, but not the opener's own source. So its
+ * opener is written again from the fields — the same attributes, in this file's spelling,
+ * not byte for byte — and the swallowed text follows as it was.
+ */
+function errorSource(node) {
+  if (typeof node.source === 'string') return node.source;
+  return `${opener(node)}>${node.content}`;
+}
+
+/**
+ * A node type this serializer has no case for. It is never dropped and never guessed at
+ * (principles.md, always-renders: nothing vanishes without a trace): a visible marker is
+ * written where the node stood, so the gap shows in the document and breaks the
+ * round-trip guard. No warning is written from here — lift and lower have no diagnostics
+ * seam, and a message that bypasses the seam is the #463 bug.
+ */
+function noSourceForm(node) {
+  return `??serializer: no source form for a "${node.type}" node??`;
 }
 
 /**
@@ -119,9 +193,7 @@ function serializeInline(nodes) {
       case 'inlineCode': out += '`' + (n.value ?? '') + '`'; break;     // opaque verbatim
       case 'break':      out += '\n'; break;
       case 'enscribeTag': out += serializeTag(n, /* block */ false); break;
-      default:
-        if (Array.isArray(n.children)) out += serializeInline(n.children);
-        else if (typeof n.value === 'string') out += escapeText(n.value, true);
+      default:           out += serializeAnywhere(n);
     }
   }
   return out;
@@ -132,51 +204,46 @@ function serializeInline(nodes) {
 function serializeTag(node, block) {
   const tag = node.tagname;
 
-  // `lower --markdown`: the inline elements that have a markdown idiom. Only the
-  // plain (attribute-free) cases reduce; an id/class/kwarg has no markdown home,
-  // so those fall through to the canonical/shorthand named form.
-  if (TARGET === 'markdown' && !hasAttrs(node)) {
+  // `lower --markdown`: the inline elements that have a markdown idiom — exactly the tags
+  // the gate reads each idiom as (`**x**` → <b>, `*x*` → <i>, `~~x~~` → <s>), so the idiom
+  // reads back as the tag it was written for. Only the plain (attribute-free) cases
+  // reduce; an id/class/kwarg has no markdown home, so those fall through to the
+  // canonical/shorthand named form. (The content goes inside the idiom as it stands. What
+  // that breaks is registered: classes S15 and S17, test/register-roundtrip.known-failures.js.)
+  if (TARGET === 'markdown' && attrs(node) === '') {
     const inner = () => serializeInline(unwrapParagraph(node.content));
-    if (tag === 'b' || tag === 'strong') return `**${inner()}**`;
-    if (tag === 'i' || tag === 'em')     return `*${inner()}*`;
-    if (tag === 's' || tag === 'del')    return `~~${inner()}~~`;
+    if (tag === 'b') return `**${inner()}**`;
+    if (tag === 'i') return `*${inner()}*`;
+    if (tag === 's') return `~~${inner()}~~`;
   }
 
-  // Opaque math / code → canonical sigil forms (see deviation 1 above).
-  if (tag === 'inline-math')  return wrapSigil('$',   node);
-  if (tag === 'display-math') return wrapSigil('$$',  node);
-  if (tag === 'inline-code')  return wrapBacktickSigil(node, false);
-  if (tag === 'code-block')   return wrapBacktickSigil(node, true);
+  // Raw-text content. The node itself says so — its content is a string, not parsed
+  // children — and no list of tag names is consulted. A tag the cipher map gives a sigil
+  // is written in it (the named form of such a tag reads back as prose: case 1 in the
+  // header). Any other tag goes in the long form, the one form whose content the grammar
+  // does not scan (pipe-form content is escape-processed even for raw-text tags).
+  if (typeof node.content === 'string') {
+    // Raw content is not scanned, so a `|` in it is a bare one: it needs the separator
+    // written ahead of it, or it would be read as the separator itself.
+    if (Object.hasOwn(TAGNAME_TO_SIGIL, tag)) return sigilForm(node, node.content, node.content.includes('|'));
+    if (node.content !== '') return rawLongForm(node);
+  }
 
   // Apparatus / structural containers → multi-line long form holding blocks.
   if (BLOCK_CONTAINER_TAGS.has(tag) && Array.isArray(node.content)) {
     return `${opener(node)}>\n${serializeBlocks(node.content)}\n</${tag}>`;
   }
 
-  // Opaque named DSL/data tags (content is a verbatim string). Pipe-form content
-  // is escape-processed by the grammar even for opaque tags, so content with
-  // backslashes / angle brackets / pipes (LaTeX math envs, Mermaid `-->`, …) must
-  // use the truly-opaque LONG form; simple content (CSV, BibTeX) stays pipe-form.
-  if (OPAQUE_NAMED.has(tag) && typeof node.content === 'string') {
-    if (/[\\<>|]/.test(node.content)) {
-      let c = node.content;
-      if (!c.startsWith('\n')) c = '\n' + c; // opener `>` must be followed by a line ending
-      if (!c.endsWith('\n')) c = c + '\n';
-      return `${opener(node)}>${c}</${tag}>`;
-    }
-    return `${opener(node)} |${node.content}>`;
-  }
-
   // Section tags: the title is in `content` (a paragraph).
   if (SECTION_TAGS.has(tag)) {
     const title = serializeInline(unwrapParagraph(node.content));
-    if (TARGET !== 'canonical') {
-      const h = '#'.repeat(SECTION_LEVEL[tag]);
-      const attrs = openerAttrs(node); // id/classes/kwargs, no tagname
-      // markdown heading only when there are no attributes to carry; otherwise
-      // the section sigil (which can hold an id) is the closest reduction.
-      if (TARGET === 'markdown' && !attrs) return `${h} ${title}`;
-      return attrs ? `<${h}${attrs} | ${title} ${h}>` : `<${h} ${title} ${h}>`;
+    // A section has a shorter form only if the cipher map gives it a sigil.
+    if (TARGET !== 'canonical' && Object.hasOwn(TAGNAME_TO_SIGIL, tag)) {
+      // markdown heading only when there are no attributes to carry; otherwise the
+      // section sigil (which can hold them) is the closest reduction. The markdown
+      // heading marker is the section's sigil itself (`##` ↔ `<## … ##>`).
+      if (TARGET === 'markdown' && attrs(node) === '') return `${TAGNAME_TO_SIGIL[tag]} ${title}`;
+      return sigilForm(node, ` ${title} `);
     }
     return `${opener(node)} | ${title}>`;
   }
@@ -190,98 +257,113 @@ function serializeTag(node, block) {
   if (node.selfClosing && !hasNonEmptyContent(node)) return `${opener(node)} />`;
   if (node.content == null) return `${opener(node)}>`;
 
-  // Content-bearing tag. Pipe form for inline-ish content, long form for blocks.
+  // Content-bearing tag. Pipe form for phrasing content, long form for blocks.
   const content = node.content;
-  if (typeof content === 'string') {
-    return `${opener(node)} |${content}>`;
-  }
-  if (isInlineContent(content)) {
+  if (content === '') return `${opener(node)} |>`; // raw-text content that is empty
+  if (isPipeContent(content, block)) {
     return `${opener(node)} | ${serializeInline(unwrapParagraph(content))}>`;
   }
-  // Block content → long form.
   return `${opener(node)}>\n${serializeBlocks(content)}\n</${tag}>`;
 }
 
-/** Reconstruct the opening `<tagname …attrs` (no closing `>`), all attributes. */
+/**
+ * `<tag attrs>raw text</tag>` — the long form. On one line when the text is one line;
+ * otherwise the text sits on its own lines (a multi-line long form opens and closes on
+ * line ends).
+ */
+function rawLongForm(node) {
+  const raw = node.content;
+  if (!raw.includes('\n')) return `${opener(node)}>${raw}</${node.tagname}>`;
+  return `${opener(node)}>${raw.startsWith('\n') ? '' : '\n'}${raw}${raw.endsWith('\n') ? '' : '\n'}</${node.tagname}>`;
+}
+
+/** Reconstruct the opening `<tagname …attrs` (no closing `>`). */
 function opener(node) {
-  let s = '<' + node.tagname;
-  if (node.id) s += ' #' + node.id;
-  for (const c of node.classes ?? []) s += ' .' + c;
-  for (const r of node.atRefs ?? []) s += ' @' + r;
-  for (const p of node.positional ?? []) s += ' ' + p;
-  for (const [k, v] of Object.entries(node.kwargs ?? {})) s += ` ${k}=${quoteKwarg(v)}`;
-  for (const [k, v] of Object.entries(node.booleans ?? {})) s += ` ${v === false ? '-' : '+'}${k}`;
-  return s;
+  return '<' + node.tagname + attrs(node);
 }
 
-/** Wrap opaque math content in its sigil; carry id/attrs via a pipe when present. */
-function wrapSigil(sig, node) {
-  const c = typeof node.content === 'string' ? node.content : '';
-  const attrs = openerAttrs(node);
-  // With attrs, the `|` is the intended attrs/content separator and a `|` inside
-  // the content is safe (only the first `|` separates).
-  if (attrs) return `<${sig}${attrs} |${c}${sig}>`;
-  // Without attrs, a `|` in the content would be mis-read as that separator, so
-  // fall back to the opaque markdown delimiter form, which has no separator.
-  if (c.includes('|')) return sig === '$' ? `$${c}$` : `$$\n${c.trim()}\n$$`;
-  return `<${sig}${c}${sig}>`;
+/**
+ * A tag node's attributes as source: each one with its leading space, '' when there are none.
+ *
+ * This is THE statement of which node fields are attributes. The named opener and every
+ * sigil form write through it, so no form can carry fewer attributes than another.
+ * serialize-canonical.test.js binds it to the tag-node factory (defaultEnscribeTagAttrs):
+ * a field added there must be written here, or be declared not an attribute there.
+ * (A native mdast `list` is not a tag node and has no attribute block: listConstruct
+ * writes its arguments from the list node's own fields.)
+ */
+function attrs(node) {
+  const interior = ARGUMENT_INTERIORS.get(node.tagname);
+  return interior ? interior(node, genericAttrs) : genericAttrs(node);
 }
 
-/** Wrap opaque code content in the backtick sigil (` for inline, ``` for block). */
-function wrapBacktickSigil(node, block) {
-  const c = typeof node.content === 'string' ? node.content : '';
-  const fenceStr = block ? '```' : '`';
-  // language (block) is the first positional; id/classes carried via a pipe.
-  const lang = block ? (node.positional?.[0] ? ' ' + node.positional[0] : '') : '';
-  const attrs = openerAttrsNoPositional(node);
-  if (attrs) return `<${fenceStr}${lang}${attrs} |${c}${fenceStr}>`;
-  return `<${fenceStr}${lang}${c}${fenceStr}>`;
-}
+// A tag whose arguments region is its own language (shorthand-syntax.md §"Per-tag argument
+// interiors") has that region written by the module that reads it; this file holds no
+// knowledge of any such language. One tag has one today.
+const ARGUMENT_INTERIORS = new Map([['cite', citeArgsSource]]);
 
-/** Attribute string (no leading tagname, no positional) for sigil openers. */
-function openerAttrs(node) {
+/** The attributes every tag shares, each field written by its generic rule. */
+function genericAttrs(node) {
   let s = '';
   if (node.id) s += ' #' + node.id;
   for (const c of node.classes ?? []) s += ' .' + c;
-  for (const [k, v] of Object.entries(node.kwargs ?? {})) s += ` ${k}=${quoteKwarg(v)}`;
+  for (const r of node.atRefs ?? []) s += ' @' + r;
+  // A positional is a word, or a bracketed list of values (`[a, b]`).
+  for (const p of node.positional ?? []) s += ' ' + (Array.isArray(p) ? `[${p.map(listItem).join(', ')}]` : p);
+  for (const [k, v] of Object.entries(node.kwargs ?? {})) {
+    // The gate's second home for a flag: it keeps some flags in `kwargs` as real booleans
+    // (a structured child's `+corresponding`). Written back as the flag it was — the inverse
+    // of the gate's move, not a repair of it. TRACKED in #490 (finding F4): the gate has two
+    // homes for a flag; this line goes when it has one.
+    s += typeof v === 'boolean' ? flag(k, v) : ` ${k}=${kwargValue(v)}`;
+  }
+  for (const [k, v] of Object.entries(node.booleans ?? {})) s += flag(k, v);
   return s;
 }
-const openerAttrsNoPositional = openerAttrs;
 
-/** True when the node carries any attribute (id/class/atRef/positional/kwarg/bool). */
-function hasAttrs(node) {
-  return Boolean(
-    node.id ||
-    node.classes?.length ||
-    node.atRefs?.length ||
-    node.positional?.length ||
-    (node.kwargs && Object.keys(node.kwargs).length) ||
-    (node.booleans && Object.keys(node.booleans).length),
-  );
+const flag = (name, on) => ` ${on === false ? '-' : '+'}${name}`;
+
+/**
+ * The sigil spelling of a tag the cipher map has a sigil for: `<SIGIL attrs | content SIGIL>`.
+ * The first `|` separates attributes from content. It is written when there are attributes,
+ * and when the content holds a bare `|` of its own — with no attributes that leaves an
+ * empty attribute region (`<$ | |S| $>`), which the sigil grammar reads as none.
+ */
+function sigilForm(node, content, contentHoldsBarePipe = false) {
+  const sigil = TAGNAME_TO_SIGIL[node.tagname];
+  const a = attrs(node);
+  return a || contentHoldsBarePipe ? `<${sigil}${a} |${content}${sigil}>` : `<${sigil}${content}${sigil}>`;
 }
 
 // ─── native mdast block helpers ──────────────────────────────────────────────
 
-function serializeBlockquote(node) {
-  // Serialize a native mdast blockquote exactly as a `<blockquote>` enscribeTag
-  // would (so lift is idempotent: the re-parsed long/pipe form lifts the same):
-  // single-paragraph content → pipe form; multi-block content → long form.
-  const children = node.children ?? [];
-  if (isInlineContent(children)) {
-    return `<blockquote | ${serializeInline(unwrapParagraph(children))}>`;
-  }
-  return `<blockquote>\n${serializeBlocks(children)}\n</blockquote>`;
+function serializeList(node, previousSibling) {
+  const args = listArgs(node);
+  // The `markdown` target keeps the bare `- item` / `1. item` idiom — when the idiom can
+  // hold this list (round-trip law 6: a shorter form only if it reads back as the same
+  // node). Two things it cannot hold:
+  //   - `marker=` and `reversed`: the idiom has no place for them;
+  //   - a list right after a list of the same kind: markdown has no way to end one list
+  //     and begin another, so the two would read back as one.
+  // Such a list — and every list in the canonical and shorthand targets — is written as
+  // the canonical `<list>` / `<li>` open-marker construct (notes/specs/lists.md).
+  const idiomHoldsIt = args.marker === null && !args.reversed;
+  const followsItsOwnKind = previousSibling?.type === 'list' && (previousSibling.ordered === true) === args.ordered;
+  if (TARGET === 'markdown' && idiomHoldsIt && !followsItsOwnKind) return serializeMarkdownList(node);
+  return listConstruct(node);
 }
 
-function serializeList(node) {
-  // The `markdown` target keeps the bare `- item` / `1. item` idiom; canonical and
-  // shorthand emit the canonical `<list>` / `<li>` open-marker construct (round-trip
-  // faithful — re-parsing the output yields the same list). See notes/specs/lists.md.
-  if (TARGET === 'markdown') return serializeMarkdownList(node);
-
-  const args = serializeListArgs(node);
+/** The canonical `<list …>` / `<li>` construct. */
+function listConstruct(node) {
+  const args = listArgs(node);
+  const written = [
+    args.ordered && 'ordered',
+    args.marker !== null && `marker=${args.marker}`,
+    args.start !== null && `start=${args.start}`,
+    args.reversed && 'reversed',
+  ].filter(Boolean).map((arg) => ' ' + arg).join('');
   const items = (node.children ?? []).map(serializeListItem).join('\n');
-  return `<list${args}>\n${items}\n</list>`;
+  return `<list${written}>\n${items}\n</list>`;
 }
 
 /** Bare markdown list (`- item` / `N. item`) — the `lower --markdown` register. */
@@ -291,23 +373,25 @@ function serializeMarkdownList(node) {
   const items = (node.children ?? []).map((item) => {
     const marker = ordered ? `${start++}. ` : '- ';
     const body = serializeBlocks(item.children ?? []);
-    const lines = body.split('\n');
-    return marker + lines.map((l, i) => (i === 0 ? l : '  ' + l)).join('\n');
+    // A further line belongs to the item only when it is indented to where the item's
+    // text starts, which is the width of its marker (two for `- `, three for `1. `).
+    const indent = ' '.repeat(marker.length);
+    return marker + body.split('\n').map((l, i) => (i === 0 ? l : indent + l)).join('\n');
   });
   return items.join('\n');
 }
 
-/** The `<list …>` argument string: ordered, marker=, start, reversed. */
-function serializeListArgs(node) {
-  const parts = [];
+/** A list node's `<list …>` arguments: ordered, marker=, start=, reversed (null / false when absent). */
+function listArgs(node) {
   const ordered = node.ordered === true;
-  if (ordered) parts.push('ordered');
   const style = node.data?.hProperties?.style;
   const m = typeof style === 'string' && /list-style-type:\s*([\w-]+)/.exec(style);
-  if (m) parts.push(`marker=${m[1]}`);
-  if (ordered && node.start != null && node.start !== 1) parts.push(`start=${node.start}`);
-  if (ordered && node.data?.hProperties?.reversed) parts.push('reversed');
-  return parts.length ? ' ' + parts.join(' ') : '';
+  return {
+    ordered,
+    marker: m ? m[1] : null,
+    start: ordered && node.start != null && node.start !== 1 ? node.start : null,
+    reversed: ordered && Boolean(node.data?.hProperties?.reversed),
+  };
 }
 
 /**
@@ -328,19 +412,19 @@ function serializeListItem(item) {
     tail = children;
   }
   for (const block of tail) {
-    if (block.type === 'list') {
-      out.push(serializeList(block)); // a nested list on its own lines
-    } else if (block.type === 'paragraph') {
-      out.push(''); // blank line → a further paragraph of the same item
-      out.push(serializeInline(block.children ?? []));
-    } else {
-      out.push('');
-      out.push(serializeBlock(block));
-    }
+    // A nested list, on its own lines — as the construct in every target. Inside a
+    // `<list>` a markdown item marker (`- x`) authors an item of that same list
+    // (lists.md: the three item markers are interchangeable), so the idiom cannot nest.
+    if (block.type === 'list') out.push(listConstruct(block));
+    else out.push('', serializeBlock(block)); // blank line → a further block of the same item
   }
   return out.join('\n');
 }
 
+// A markdown fenced code block, which the gate leaves in markdown shape. The fence is a
+// fixed three backticks, so code that itself holds a fence line ends early when written
+// back: registered class S9 (test/register-roundtrip.known-failures.js). This function
+// exists only until fenced code is normalized at the gate, and goes with that fix.
 function fence(lang, value) {
   return '```' + (lang ?? '') + '\n' + value + '\n```';
 }
@@ -366,47 +450,88 @@ function hasNonEmptyContent(node) {
   return false;
 }
 
-/** True when every node is inline-shaped (text/inline-tag/emphasis/…) or a
- *  single wrapping paragraph — i.e. it can be the pipe content of one tag. */
-function isInlineContent(content) {
-  if (!Array.isArray(content)) return false;
+/**
+ * Can this content be the pipe content of one tag (`<tag | …>`), or does it need the long
+ * form with each child on its own lines? Read from the content itself and from where the
+ * tag sits — no list of "inline" tag names is kept:
+ *   - one paragraph (or nothing) is pipe content;
+ *   - content that holds a block needs the long form, the one form that holds blocks;
+ *   - content that holds phrasing is pipe content;
+ *   - what is left holds only nodes that can stand in either place (tags, raw HTML). It is
+ *     pipe content when the tag itself sits inside a paragraph (it cannot span lines
+ *     there); at block position each child goes on its own line, where a lone tag reads
+ *     back as that same direct child. (That reading of a lone tag is the one class S12
+ *     questions — test/register-roundtrip.known-failures.js. If it changes, this line
+ *     changes with it.)
+ */
+function isPipeContent(content, atBlockPosition) {
+  if (content.length === 0) return true;
   if (content.length === 1 && content[0].type === 'paragraph') return true;
-  return content.every(isInlineNode);
+  if (content.some((n) => BLOCK_TYPES.has(n?.type))) return false;
+  if (content.some((n) => PHRASING_TYPES.has(n?.type))) return true;
+  return !atBlockPosition;
 }
 
-const INLINE_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break']);
-const INLINE_TAGS = new Set([
-  'b', 'i', 'u', 's', 'q', 'em', 'strong', 'a', 'span', 'code', 'inline-code',
-  'inline-math', 'sup', 'sub', 'cite', 'ref', 'note',
-]);
-function isInlineNode(n) {
-  if (n == null) return false;
-  if (INLINE_TYPES.has(n.type)) return true;
-  if (n.type === 'enscribeTag') return INLINE_TAGS.has(n.tagname);
-  return false;
-}
+// The node types that stand only between paragraphs (blocks), and only inside one
+// (phrasing). A parse error is phrasing: the grammar raises it while it scans pipe
+// content, and its source is an error only there. A tag, raw HTML and a tag error can
+// stand in either place, so they are in neither set.
+const BLOCK_TYPES = new Set(['paragraph', 'blockquote', 'list', 'code', 'thematicBreak']);
+const PHRASING_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break', 'enscribeParseError']);
 
-/** Quote a kwarg value when it would not survive as a bare token. */
-function quoteKwarg(v) {
+/**
+ * An attribute value as source. Bare is the house style of canonical output
+ * (`<meta type=article>`, `<list ordered start=3>`); a value is quoted only when its bare
+ * spelling would not read back as itself. The grammar's own parser is asked — no copy of
+ * its value rules is kept here to drift from them — and it is asked about the place the
+ * value will stand in: after `name=`, or as an item of a bracketed list with another item
+ * after it. A list item is held to the `name=` rule as well: the list-item rule alone takes
+ * spaces, `|`, `<` and `>`, which the tag finder — a stage ahead of the grammar — ends the
+ * attributes or the tag on.
+ */
+const readsBareAfterEquals = (s) => grammarReads(`k=${s}`, 'kwargs', { k: s });
+const kwargValue = (v) => bareOrQuoted(v, readsBareAfterEquals);
+const listItem = (v) => bareOrQuoted(v, (s) => readsBareAfterEquals(s) && grammarReads(`[${s}, x]`, 'positional', [[s, 'x']]));
+
+function bareOrQuoted(v, readsBackBare) {
   const s = String(v ?? '');
-  if (s === '' || /[\s"|<>=]/.test(s)) {
-    return s.includes('"') ? `'${s}'` : `"${s}"`;
-  }
-  return s;
+  if (readsBackBare(s)) return s;
+  return s.includes('"') ? `'${s}'` : `"${s}"`;
 }
 
 /**
- * Escape literal text so it re-parses verbatim. `\` and `<` always escape; in
- * named-tag content `|` and `>` also need handling (`>` is not backslash-
- * escapable inside a tag — the finder closes on it — so use the `&gt;` entity,
- * per notes/specs/escape-rules-spec.md). Markdown idiom characters
- * (`*`, `_`, `` ` ``, `$`, `[`, `#`) are left as-is: a text node that contains
- * them did NOT form a construct on the way in, so it usually re-parses
- * unchanged. (LIMITATION: a pathological case where re-emission re-forms a
- * construct may need manual cleanup — the documented best-effort boundary.)
+ * Does the grammar read the attribute `source` back as exactly `expected` in the tag-node
+ * field `field`? A spelling the parser cannot read makes it throw (that is how a Peggy
+ * parser says "no"), or come back cut short (`a,b` → `a`) or as some other attribute
+ * (`@fig:x` → an @ref); each is a "no".
+ */
+function grammarReads(source, field, expected) {
+  let tag;
+  try {
+    tag = parseTag(`<x ${source}>`);
+  } catch {
+    return false;
+  }
+  return JSON.stringify(tag[field]) === JSON.stringify(expected);
+}
+
+/**
+ * Escape literal text so it re-parses verbatim. `\` always escapes. Inside tag content
+ * the two angle brackets are written as character references (`&lt;`, `&gt;`): the tag
+ * finder balances `<` and `>` before escape processing runs, so a backslash protects
+ * neither — notes/specs/escape-rules-spec.md says so for `>` (line 16). That spec's own
+ * example at line 203 writes `\<` inside tag content, which contradicts line 16 and is a
+ * tag error today; this follows line 16 for both brackets. `|` inside tag content takes a
+ * backslash.
+ *
+ * NOT DONE HERE: markdown-significant characters (`*`, `_`, `` ` ``, `$`, `[`, `#`, `&`, a
+ * list or heading marker at the start of a line) are written as they are. Text that
+ * holds them — because the author escaped them — reads back as markup. That is a known
+ * break of the round-trip law, registered as class S15 in
+ * test/register-roundtrip.known-failures.js and owned by the text-escaping slice.
  */
 function escapeText(text, inNamedContent) {
-  let s = String(text).replace(/\\/g, '\\\\').replace(/</g, '\\<');
-  if (inNamedContent) s = s.replace(/\|/g, '\\|').replace(/>/g, '&gt;');
-  return s;
+  const s = String(text).replace(/\\/g, '\\\\');
+  if (!inNamedContent) return s.replace(/</g, '\\<');
+  return s.replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }

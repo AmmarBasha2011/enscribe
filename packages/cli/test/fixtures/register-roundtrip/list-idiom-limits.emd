@@ -1,0 +1,15 @@
+<list ordered marker=lower-roman start=3 reversed>
+<li> one
+<li> two
+</list>
+
+Two lists with nothing between them:
+
+<list>
+<li> alpha
+<li> bravo
+</list>
+
+<list>
+<li> charlie
+</list>
