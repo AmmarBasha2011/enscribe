@@ -145,6 +145,31 @@ function citeInteriorsSurvive() {
   }
 }
 
+// ── A `|` inside raw sigil content ───────────────────────────────────────────────────────
+//
+// In a sigil form the first `|` separates attributes from content. Raw content (math, code)
+// that holds a `|` of its own must therefore come back with the separator written ahead of
+// it. Checked for every sigil whose content is raw text — taken from the cipher map, so a
+// sigil added there is covered here.
+function rawContentWithPipeSurvives() {
+  let sigils = 0;
+  for (const [tagname, sigil] of Object.entries(TAGNAME_TO_SIGIL)) {
+    const source = `Alpha.\n\n<${sigil} | a|b ${sigil}>\n\nCharlie.\n`;
+    const before = findTag(liftToCanonicalMdast(source), tagname);
+    if (typeof before.content !== 'string') continue; // a section sigil: its content is a parsed title
+    sigils++;
+    assert.ok(before.content.includes('a|b'), `<${sigil} | a|b ${sigil}> parses to raw content holding the pipe (the premise of this test)`);
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      const after = findTag(liftToCanonicalMdast(written), tagname);
+      assert.ok(after, `<${tagname}> is still a <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
+      assert.strictEqual(after.content, before.content, `raw content holding a | survives in the ${sigil} sigil, target ${target}: ${JSON.stringify(written)}`);
+      assert.deepStrictEqual(attributeBlock(after), attributeBlock(before), `…and gains no attribute, target ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+  return sigils;
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
@@ -154,4 +179,6 @@ export function run_tests() {
   console.log(`PASS: attribute values read back as themselves (${AWKWARD_VALUES.length} values, bare and quoted)`);
   citeInteriorsSurvive();
   console.log('PASS: a <cite> interior survives, parsed or importer-built');
+  const sigils = rawContentWithPipeSurvives();
+  console.log(`PASS: raw content holding a | survives in every raw-content sigil (${sigils} sigils)`);
 }

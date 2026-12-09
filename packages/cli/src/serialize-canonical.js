@@ -151,13 +151,9 @@ function serializeTag(node, block) {
   // Opaque math / code → canonical sigil forms (see deviation 1 above).
   if (tag in TAGNAME_TO_SIGIL && !SECTION_TAGS.has(tag)) {
     const c = typeof node.content === 'string' ? node.content : '';
-    // Without attributes, a `|` in math content would be mis-read as the attrs/content
-    // separator, so fall back to the opaque markdown delimiter form, which has none.
-    if (attrs(node) === '' && c.includes('|')) {
-      if (tag === 'inline-math') return `$${c}$`;
-      if (tag === 'display-math') return `$$\n${c.trim()}\n$$`;
-    }
-    return sigilForm(node, c);
+    // Raw content is not scanned, so a `|` in it is a bare one: it needs the separator
+    // written ahead of it, or it would be read as the separator itself.
+    return sigilForm(node, c, c.includes('|'));
   }
 
   // Apparatus / structural containers → multi-line long form holding blocks.
@@ -256,12 +252,14 @@ const flag = (name, on) => ` ${on === false ? '-' : '+'}${name}`;
 
 /**
  * The sigil spelling of a tag the cipher map has a sigil for: `<SIGIL attrs | content SIGIL>`.
- * The `|` is written only when there are attributes to separate from the content.
+ * The first `|` separates attributes from content. It is written when there are attributes,
+ * and when the content holds a bare `|` of its own — with no attributes that leaves an
+ * empty attribute region (`<$ | |S| $>`), which the sigil grammar reads as none.
  */
-function sigilForm(node, content) {
+function sigilForm(node, content, contentHoldsBarePipe = false) {
   const sigil = TAGNAME_TO_SIGIL[node.tagname];
   const a = attrs(node);
-  return a ? `<${sigil}${a} |${content}${sigil}>` : `<${sigil}${content}${sigil}>`;
+  return a || contentHoldsBarePipe ? `<${sigil}${a} |${content}${sigil}>` : `<${sigil}${content}${sigil}>`;
 }
 
 // ─── native mdast block helpers ──────────────────────────────────────────────
