@@ -33,14 +33,6 @@ import { parse as parseTag } from '@enscribejs/enscribe/parser/generated/parser'
 // The <cite> interior grammar's own writer (see ARGUMENT_INTERIORS).
 import { citeArgsSource } from '@enscribejs/enscribe/interpreter/lib/cite-items';
 
-// Tags whose content is opaque and round-trips via their named long form
-// (these names ARE registered opaque handlers). Emitted verbatim, no escaping.
-// #22 slice 3: `diagram` is the canonical host for the external diagram engines
-// (the legacy `mermaid`/`abc` tags are now gate shorthands → `<diagram …>`), so
-// the serializer must treat `<diagram mermaid | …>` as opaque-named — its
-// content (Mermaid `-->`, etc.) needs the truly-opaque long form to round-trip.
-const OPAQUE_NAMED = new Set(['table', 'library', 'diagram', 'mermaid', 'abc', 'math', 'csv', 'tsv', 'matrix', 'cases', 'align', 'eqnarray']);
-
 // Structural section tags: title lives in `content`; body is a sibling. Derived from
 // the interpreter's SECTION_TAGNAMES.
 const SECTION_TAGS = new Set(SECTION_TAGNAMES);
@@ -148,31 +140,21 @@ function serializeTag(node, block) {
     if (tag === 's' || tag === 'del')    return `~~${inner()}~~`;
   }
 
-  // Opaque math / code → canonical sigil forms (see deviation 1 above).
-  if (tag in TAGNAME_TO_SIGIL && !SECTION_TAGS.has(tag)) {
-    const c = typeof node.content === 'string' ? node.content : '';
+  // Raw-text content. The node itself says so — its content is a string, not parsed
+  // children — and no list of tag names is consulted. A tag the cipher map gives a sigil
+  // is written in it (the named form of such a tag reads back as prose: deviation 1
+  // above). Any other tag goes in the long form, the one form whose content the grammar
+  // does not scan (pipe-form content is escape-processed even for raw-text tags).
+  if (typeof node.content === 'string') {
     // Raw content is not scanned, so a `|` in it is a bare one: it needs the separator
     // written ahead of it, or it would be read as the separator itself.
-    return sigilForm(node, c, c.includes('|'));
+    if (Object.hasOwn(TAGNAME_TO_SIGIL, tag)) return sigilForm(node, node.content, node.content.includes('|'));
+    if (node.content !== '') return rawLongForm(node);
   }
 
   // Apparatus / structural containers → multi-line long form holding blocks.
   if (BLOCK_CONTAINER_TAGS.has(tag) && Array.isArray(node.content)) {
     return `${opener(node)}>\n${serializeBlocks(node.content)}\n</${tag}>`;
-  }
-
-  // Opaque named DSL/data tags (content is a verbatim string). Pipe-form content
-  // is escape-processed by the grammar even for opaque tags, so content with
-  // backslashes / angle brackets / pipes (LaTeX math envs, Mermaid `-->`, …) must
-  // use the truly-opaque LONG form; simple content (CSV, BibTeX) stays pipe-form.
-  if (OPAQUE_NAMED.has(tag) && typeof node.content === 'string') {
-    if (/[\\<>|]/.test(node.content)) {
-      let c = node.content;
-      if (!c.startsWith('\n')) c = '\n' + c; // opener `>` must be followed by a line ending
-      if (!c.endsWith('\n')) c = c + '\n';
-      return `${opener(node)}>${c}</${tag}>`;
-    }
-    return `${opener(node)} |${node.content}>`;
   }
 
   // Section tags: the title is in `content` (a paragraph).
@@ -197,16 +179,24 @@ function serializeTag(node, block) {
   if (node.selfClosing && !hasNonEmptyContent(node)) return `${opener(node)} />`;
   if (node.content == null) return `${opener(node)}>`;
 
-  // Content-bearing tag. Pipe form for inline-ish content, long form for blocks.
+  // Content-bearing tag. Pipe form for phrasing content, long form for blocks.
   const content = node.content;
-  if (typeof content === 'string') {
-    return `${opener(node)} |${content}>`;
-  }
-  if (isInlineContent(content)) {
+  if (content === '') return `${opener(node)} |>`; // raw-text content that is empty
+  if (isPipeContent(content, block)) {
     return `${opener(node)} | ${serializeInline(unwrapParagraph(content))}>`;
   }
-  // Block content → long form.
   return `${opener(node)}>\n${serializeBlocks(content)}\n</${tag}>`;
+}
+
+/**
+ * `<tag attrs>raw text</tag>` — the long form. On one line when the text is one line;
+ * otherwise the text sits on its own lines (a multi-line long form opens and closes on
+ * line ends).
+ */
+function rawLongForm(node) {
+  const raw = node.content;
+  if (!raw.includes('\n')) return `${opener(node)}>${raw}</${node.tagname}>`;
+  return `${opener(node)}>${raw.startsWith('\n') ? '' : '\n'}${raw}${raw.endsWith('\n') ? '' : '\n'}</${node.tagname}>`;
 }
 
 /** Reconstruct the opening `<tagname …attrs` (no closing `>`). */
@@ -269,7 +259,7 @@ function serializeBlockquote(node) {
   // would (so lift is idempotent: the re-parsed long/pipe form lifts the same):
   // single-paragraph content → pipe form; multi-block content → long form.
   const children = node.children ?? [];
-  if (isInlineContent(children)) {
+  if (isPipeContent(children, true)) {
     return `<blockquote | ${serializeInline(unwrapParagraph(children))}>`;
   }
   return `<blockquote>\n${serializeBlocks(children)}\n</blockquote>`;
@@ -368,25 +358,26 @@ function hasNonEmptyContent(node) {
   return false;
 }
 
-/** True when every node is inline-shaped (text/inline-tag/emphasis/…) or a
- *  single wrapping paragraph — i.e. it can be the pipe content of one tag. */
-function isInlineContent(content) {
-  if (!Array.isArray(content)) return false;
+/**
+ * Can this content be the pipe content of one tag (`<tag | …>`), or does it need the long
+ * form with each child on its own lines? Read from the content itself and from where the
+ * tag sits — no list of "inline" tag names is kept:
+ *   - one paragraph (or nothing) is pipe content;
+ *   - content that holds bare text is phrasing, so it is pipe content;
+ *   - content made only of tags is pipe content when the tag itself sits inside a
+ *     paragraph (it cannot span lines there); at block position each child goes on its
+ *     own line, where a lone tag reads back as that same direct child;
+ *   - anything else holds blocks, and needs the long form.
+ */
+function isPipeContent(content, atBlockPosition) {
+  if (content.length === 0) return true;
   if (content.length === 1 && content[0].type === 'paragraph') return true;
-  return content.every(isInlineNode);
+  if (content.some((n) => PHRASING_TYPES.has(n?.type))) return true;
+  return !atBlockPosition && content.every((n) => n?.type === 'enscribeTag');
 }
 
-const INLINE_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break']);
-const INLINE_TAGS = new Set([
-  'b', 'i', 'u', 's', 'q', 'em', 'strong', 'a', 'span', 'code', 'inline-code',
-  'inline-math', 'sup', 'sub', 'cite', 'ref', 'note',
-]);
-function isInlineNode(n) {
-  if (n == null) return false;
-  if (INLINE_TYPES.has(n.type)) return true;
-  if (n.type === 'enscribeTag') return INLINE_TAGS.has(n.tagname);
-  return false;
-}
+// The mdast phrasing node types this serializer writes (serializeInline's own cases).
+const PHRASING_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break']);
 
 /**
  * A kwarg value as source. Bare is the house style of canonical output
