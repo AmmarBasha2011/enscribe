@@ -28,6 +28,8 @@ import { SECTION_TAGNAMES } from '@enscribejs/enscribe/interpreter/lib/section-k
 // A tag's sigil comes from the cipher map (DESIGN.md §"Lift and lower": its tagname → sigil
 // direction is this pass's). No sigil is spelled out by hand in this file.
 import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
+// The grammar's generated parser: asked which attribute values read back bare (quoteKwarg).
+import { parse as parseTag } from '@enscribejs/enscribe/parser/generated/parser';
 
 // Tags whose content is opaque and round-trips via their named long form
 // (these names ARE registered opaque handlers). Emitted verbatim, no escaping.
@@ -375,13 +377,31 @@ function isInlineNode(n) {
   return false;
 }
 
-/** Quote a kwarg value when it would not survive as a bare token. */
+/**
+ * A kwarg value as source. Bare is the house style of canonical output
+ * (`<meta type=article>`, `<list ordered start=3>`); a value is quoted only when its bare
+ * spelling would not read back as itself.
+ */
 function quoteKwarg(v) {
   const s = String(v ?? '');
-  if (s === '' || /[\s"|<>=]/.test(s)) {
-    return s.includes('"') ? `'${s}'` : `"${s}"`;
+  if (readsBackBare(s)) return s;
+  return s.includes('"') ? `'${s}'` : `"${s}"`;
+}
+
+/**
+ * Does the grammar read `name=value` back as this value? The grammar's own parser is asked —
+ * no copy of its unquoted-value rule is kept here to drift from it. A value the parser
+ * cannot read bare makes it throw (that is how a Peggy parser says "no"), or come back
+ * cut short (`a,b` → `a`) or as some other attribute (`@fig:x` → an @ref); each is a "no".
+ */
+function readsBackBare(value) {
+  let tag;
+  try {
+    tag = parseTag(`<x k=${value}>`);
+  } catch {
+    return false;
   }
-  return s;
+  return tag.kwargs.k === value;
 }
 
 /**

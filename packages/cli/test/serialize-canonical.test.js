@@ -92,9 +92,39 @@ function flagKeptInKwargsSurvives() {
   }
 }
 
+// ── Attribute values: whatever the value, it reads back as itself ────────────────────────
+//
+// The serializer writes a value bare when the grammar reads the bare spelling back, and
+// quoted otherwise; it asks the grammar's parser rather than keeping a copy of its rule.
+// These values sit on both sides of that line. (Not here: a value holding a newline, or
+// both quote characters. Quoted values have no escape, so the grammar has no spelling for
+// them at all — a grammar gap, not a serializer one.)
+const AWKWARD_VALUES = [
+  'plain', '50%', '3', 'true', 'α', 'a=b', 'a/', 'a\\b', '#sec', '.cls', './next.html',   // read back bare
+  '@fig:x', '-neg', '+pos', '[x]', 'a]b', 'a,b', 'a b', 'a|b', 'a>b', 'a<b', '',          // need quotes
+  "it's", 'say "hi"', 'https://example.org/a,b?c=d&e=f',
+];
+
+function attributeValuesReadBack() {
+  const source = '<aside width=PLACEHOLDER | Alpha bravo.>\n';
+  for (const value of AWKWARD_VALUES) {
+    const tree = liftToCanonicalMdast(source);
+    findTag(tree, 'aside').kwargs.width = value;
+    for (const target of TARGETS) {
+      const written = serializeCanonical(tree, { target });
+      const after = findTag(liftToCanonicalMdast(written), 'aside');
+      assert.ok(after, `the tag carrying width=${JSON.stringify(value)} is still a tag after serializing to ${target}: ${JSON.stringify(written)}`);
+      assert.deepStrictEqual(attributeBlock(after), { ...attributeBlock(findTag(tree, 'aside')) },
+        `attribute value ${JSON.stringify(value)} reads back as itself after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
   flagKeptInKwargsSurvives();
   console.log('PASS: a flag the gate keeps in kwargs is written back as a flag');
+  attributeValuesReadBack();
+  console.log(`PASS: attribute values read back as themselves (${AWKWARD_VALUES.length} values, bare and quoted)`);
 }
