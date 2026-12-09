@@ -41,7 +41,7 @@ The AST is the single source of truth. The registers are surface syntaxes over i
 
 ## Semantic equality
 
-Define `a ≡ b` iff `lift(a) == lift(b)` byte-for-byte. `lift` is the canonicalization function, and equality is decidable by comparing lifted forms. This is what `≡` means in laws 1 and 4, and it is what fixture round-trip tests should assert — compare lifted forms, never raw bytes.
+Define `a ≡ b` iff `lift(a) == lift(b)` byte-for-byte. `lift` is the canonicalization function, and equality is decidable by comparing lifted forms. This is what `≡` means in laws 1 and 4. A round-trip test compares lifted forms, never raw source bytes — and, for the reason given next, never lifted forms alone.
 
 **The test oracle is rendered eHTML.** The definition above compares two outputs of the canonical serializer with each other. That cannot detect a loss made by the serializer itself: a `lift` that drops an attribute drops it from both sides, and the two lifted forms still agree. A test that only compares lifted forms certifies that `lift` is stable, not that it is faithful. So the guard for these laws (`packages/cli/test/register-roundtrip.test.js`) uses an oracle the serializer does not control. For a source text `t` and each transform `T`, `render(t)` and `render(T(parse(t)))` must be the same eHTML, byte for byte. Rendered eHTML is the project's notation of record, so that is where "the same document" is decided.
 
