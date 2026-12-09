@@ -1,0 +1,27 @@
+Lists inside lists, where the markdown list idiom can and cannot be used.
+
+<list marker=square>
+<li> A list with a marker
+<list>
+<li> holds a plain list
+<li> of two items
+</list>
+<li> and goes on.
+</list>
+
+A paragraph between the lists.
+
+<list>
+<li> A plain list
+<list ordered marker=lower-alpha>
+<li> holds a list with a marker
+<li> of two items
+</list>
+<list>
+<li> and then two plain lists
+</list>
+<list>
+<li> one right after the other
+</list>
+<li> and goes on.
+</list>

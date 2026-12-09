@@ -303,21 +303,25 @@ function everyTargetIsReadInEveryStrictMode() {
 
 // ── Lists: the markdown idiom is used only for a list it can hold ────────────────────────
 //
-// Whatever arguments a list carries, and whatever sits next to it, the lists read back
-// after serializing are the lists that went in: same count, same kind, same start, same
-// marker, same direction, same number of items. Under the markdown target this is the
-// idiom's limit (round-trip law 6); under the other two it is the `<list>` form itself.
+// Whatever arguments a list carries, whatever sits next to it and whatever is nested in it,
+// the lists read back after serializing are the lists that went in: same count, same
+// nesting depth, same kind, same start, same marker, same direction, same items with the
+// same text. Under the markdown target this is the idiom's limit (round-trip law 6); under
+// the other two it is the `<list>` form itself.
 function listsSurviveWhateverTheyCarry() {
-  const signature = (node, out = []) => {
+  const ownText = (node) => (node.type === 'list' ? '' : node.type === 'text' ? node.value : (node.children ?? []).map(ownText).join(''));
+  const signature = (node, depth = 0, out = []) => {
     if (!node || typeof node !== 'object') return out;
-    if (node.type === 'list') {
-      out.push({ ordered: node.ordered === true, start: node.start ?? null, style: node.data?.hProperties?.style ?? null,
-        reversed: Boolean(node.data?.hProperties?.reversed), items: node.children.length });
+    const isList = node.type === 'list';
+    if (isList) {
+      out.push({ depth, ordered: node.ordered === true, start: node.start ?? null, style: node.data?.hProperties?.style ?? null,
+        reversed: Boolean(node.data?.hProperties?.reversed), items: node.children.map(ownText) });
     }
-    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => signature(child, out));
+    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => signature(child, depth + (isList ? 1 : 0), out));
     return out;
   };
   const items = '<li> one\n<li> two\n';
+  const nested = (outer, inner) => `<list${outer}>\n<li> one\n${inner}<li> two\n</list>\n`;
   const sources = {
     'plain':                 `<list>\n${items}</list>\n`,
     'ordered':               `<list ordered>\n${items}</list>\n`,
@@ -331,6 +335,12 @@ function listsSurviveWhateverTheyCarry() {
     'three bullet lists':    `<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n\n<list>\n<li> four\n</list>\n`,
     'ordered then bullets':  `<list ordered>\n${items}</list>\n\n<list>\n<li> three\n</list>\n`,
     'lists in a tag':        `<aside>\n<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n</aside>\n`,
+    'nested, both plain':                 nested('', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'plain nested in a marker list':      nested(' marker=square', '<list>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'marker list nested in a plain list': nested('', '<list marker=square>\n<li> inner a\n<li> inner b\n</list>\n'),
+    'two nested lists in one item':       nested('', '<list>\n<li> inner a\n</list>\n<list>\n<li> inner b\n</list>\n'),
+    'two nested lists in a marker list':  nested(' marker=square', '<list>\n<li> inner a\n</list>\n<list>\n<li> inner b\n</list>\n'),
+    'three levels in a marker list':      nested(' marker=square', '<list>\n<li> inner a\n<list ordered>\n<li> deep\n</list>\n</list>\n'),
   };
   for (const [name, source] of Object.entries(sources)) {
     const before = signature(liftToCanonicalMdast(source));
@@ -338,6 +348,15 @@ function listsSurviveWhateverTheyCarry() {
       const written = serializeCanonical(liftToCanonicalMdast(source), { target });
       assert.deepStrictEqual(signature(liftToCanonicalMdast(written)), before, `lists (${name}) read back the same after serializing to ${target}: ${JSON.stringify(written)}`);
     }
+  }
+
+  // "Next to" means next to in the output: a node that writes nothing between two lists
+  // does not keep them apart. (No parser output holds an empty paragraph; a built tree can.)
+  const list = (value) => ({ type: 'list', ordered: false, children: [{ type: 'listItem', children: [{ type: 'paragraph', children: [{ type: 'text', value }] }] }] });
+  const tree = { type: 'root', children: [list('one'), { type: 'paragraph', children: [] }, list('two')] };
+  for (const target of TARGETS) {
+    const written = serializeCanonical(tree, { target });
+    assert.strictEqual(signature(liftToCanonicalMdast(written)).length, 2, `two lists with a node that writes nothing between them stay two lists (target ${target}): ${JSON.stringify(written)}`);
   }
   return Object.keys(sources).length;
 }

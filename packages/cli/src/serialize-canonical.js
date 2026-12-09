@@ -96,10 +96,11 @@ function shortestRegisterRead(target, strictMode) {
 /** Join block-level nodes with blank lines. */
 function serializeBlocks(nodes) {
   const parts = [];
-  nodes.forEach((n, i) => {
-    const s = serializeBlock(n, nodes[i - 1]);
-    if (s != null && s.length > 0) parts.push(s);
-  });
+  let previous; // the last node that wrote something: what this one will stand next to
+  for (const n of nodes) {
+    const s = serializeBlock(n, previous);
+    if (s != null && s.length > 0) { parts.push(s); previous = n; }
+  }
   return parts.join('\n\n');
 }
 
@@ -339,7 +340,12 @@ function serializeList(node, previousSibling) {
   const idiomHoldsIt = args.marker === null && !args.reversed;
   const followsItsOwnKind = previousSibling?.type === 'list' && (previousSibling.ordered === true) === args.ordered;
   if (TARGET === 'markdown' && idiomHoldsIt && !followsItsOwnKind) return serializeMarkdownList(node);
+  return listConstruct(node);
+}
 
+/** The canonical `<list …>` / `<li>` construct. */
+function listConstruct(node) {
+  const args = listArgs(node);
   const written = [
     args.ordered && 'ordered',
     args.marker !== null && `marker=${args.marker}`,
@@ -395,7 +401,10 @@ function serializeListItem(item) {
   }
   for (const block of tail) {
     if (block.type === 'list') {
-      out.push(serializeList(block)); // a nested list on its own lines
+      // A nested list, on its own lines — as the construct in every target. Inside a
+      // `<list>` a markdown item marker (`- x`) authors an item of that same list
+      // (lists.md: the three item markers are interchangeable), so the idiom cannot nest.
+      out.push(listConstruct(block));
     } else if (block.type === 'paragraph') {
       out.push(''); // blank line → a further paragraph of the same item
       out.push(serializeInline(block.children ?? []));
