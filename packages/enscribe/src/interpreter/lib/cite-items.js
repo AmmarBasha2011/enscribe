@@ -140,6 +140,10 @@ for (const [term, label] of LOCATOR_TERMS) {
  * Citation items → the interior prose that `parseCiteInterior` reads back as those items:
  * `prefix @key, term locator, suffix`, items joined by `; `.
  *
+ * An item's `label` must be one the reader yields — a value of LOCATOR_TERMS. No other
+ * label has a term to be written with. (The CLI's serializer calls this with keys only;
+ * the locator, prefix and suffix paths are exercised by the inverse test alone.)
+ *
  * @param {Array<{key: string, prefix?: string, locator?: string, label?: string, suffix?: string}>} items
  * @returns {string}
  */
