@@ -8,6 +8,7 @@ import { liftToCanonicalMdast } from '@enscribejs/enscribe';
 import { defaultEnscribeTagAttrs } from '@enscribejs/enscribe/interpreter/lib/default-tag-attrs';
 import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
 import { parseCiteInterior } from '@enscribejs/enscribe/interpreter/lib/cite-items';
+import { makeTag } from '@enscribejs/enscribe/core/tag';
 import { serializeCanonical } from '../src/serialize-canonical.js';
 
 const TARGETS = ['canonical', 'shorthand', 'markdown'];
@@ -236,11 +237,27 @@ function unknownNodeTypesLeaveAMarker() {
   }
 }
 
+// Tag content that holds a block is written in the long form — the one form that holds
+// blocks — whatever else it holds. (No parser output mixes bare text with a block; a tree
+// built by hand, or by an importer, can.)
+function contentHoldingABlockTakesTheLongForm() {
+  const paragraph = (value) => ({ type: 'paragraph', children: [{ type: 'text', value }] });
+  const list = { type: 'list', ordered: false, children: [{ type: 'listItem', children: [paragraph('one')] }] };
+  const tree = { type: 'root', children: [makeTag('aside', [{ type: 'text', value: 'Alpha' }, list])] };
+  for (const target of TARGETS) {
+    const written = serializeCanonical(tree, { target });
+    assert.ok(written.includes('Alpha') && written.includes('one'), `text and a list in one tag are both written (target ${target}): ${JSON.stringify(written)}`);
+    assert.ok(!written.includes('??serializer'), `…and the list is not pushed into pipe form, where it has no source form (target ${target}): ${JSON.stringify(written)}`);
+  }
+}
+
 // An error node is written as the source it was read from: both shapes (core/error-nodes.js),
 // at block and at inline position.
 function errorNodesKeepTheirSource() {
   const sources = [
     '<aside | Alpha \\z bravo.>\n',                        // inline, inside tag content: an unknown escape (a parse error with its source)
+    'Alpha <u | \\z> bravo.\n',                            // the same error as the WHOLE content of a tag inside a paragraph
+    '<meta>\n<title | \\z>\n</meta>\n\nAlpha.\n',          // …and of a tag at block position (it is an error only in pipe content)
     '<aside | never closed\n\nand more text.\n',            // block: a pipe tag that never closes (source variant)
     '<article>\n\nBody text with no closing tag.\n',        // block: a long-form opener that never closes (tag-fields variant)
   ];
@@ -375,6 +392,8 @@ export function run_tests() {
   console.log(`PASS: raw content holding a | survives in every raw-content sigil (${sigils} sigils)`);
   unknownNodeTypesLeaveAMarker();
   console.log('PASS: a node type with no case leaves a visible marker (never dropped, never guessed at)');
+  contentHoldingABlockTakesTheLongForm();
+  console.log('PASS: tag content that holds a block is written in the long form');
   errorNodesKeepTheirSource();
   console.log('PASS: error nodes are written back as their source');
   everyTargetIsReadInEveryStrictMode();

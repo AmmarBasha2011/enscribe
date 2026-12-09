@@ -441,21 +441,29 @@ function hasNonEmptyContent(node) {
  * form with each child on its own lines? Read from the content itself and from where the
  * tag sits — no list of "inline" tag names is kept:
  *   - one paragraph (or nothing) is pipe content;
- *   - content that holds bare text is phrasing, so it is pipe content;
- *   - content made only of tags is pipe content when the tag itself sits inside a
- *     paragraph (it cannot span lines there); at block position each child goes on its
- *     own line, where a lone tag reads back as that same direct child;
- *   - anything else holds blocks, and needs the long form.
+ *   - content that holds a block needs the long form, the one form that holds blocks;
+ *   - content that holds phrasing is pipe content;
+ *   - what is left holds only nodes that can stand in either place (tags, raw HTML). It is
+ *     pipe content when the tag itself sits inside a paragraph (it cannot span lines
+ *     there); at block position each child goes on its own line, where a lone tag reads
+ *     back as that same direct child. (That reading of a lone tag is the one class S12
+ *     questions — test/register-roundtrip.known-failures.js. If it changes, this line
+ *     changes with it.)
  */
 function isPipeContent(content, atBlockPosition) {
   if (content.length === 0) return true;
   if (content.length === 1 && content[0].type === 'paragraph') return true;
+  if (content.some((n) => BLOCK_TYPES.has(n?.type))) return false;
   if (content.some((n) => PHRASING_TYPES.has(n?.type))) return true;
-  return !atBlockPosition && content.every((n) => n?.type === 'enscribeTag');
+  return !atBlockPosition;
 }
 
-// The mdast phrasing node types this serializer writes (serializeInline's own cases).
-const PHRASING_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break']);
+// The node types that stand only between paragraphs (blocks), and only inside one
+// (phrasing). A parse error is phrasing: the grammar raises it while it scans pipe
+// content, and its source is an error only there. A tag, raw HTML and a tag error can
+// stand in either place, so they are in neither set.
+const BLOCK_TYPES = new Set(['paragraph', 'blockquote', 'list', 'code', 'thematicBreak']);
+const PHRASING_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break', 'enscribeParseError']);
 
 /**
  * An attribute value as source. Bare is the house style of canonical output
