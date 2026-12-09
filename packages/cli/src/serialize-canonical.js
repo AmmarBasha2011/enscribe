@@ -42,7 +42,7 @@ import { SECTION_TAGNAMES } from '@enscribejs/enscribe/interpreter/lib/section-k
 // A tag's sigil comes from the cipher map (DESIGN.md §"Lift and lower": its tagname → sigil
 // direction is this pass's). No sigil is spelled out by hand in this file.
 import { TAGNAME_TO_SIGIL } from '@enscribejs/enscribe/core/tagname-sigil-map';
-// The grammar's generated parser: asked which attribute values read back bare (quoteKwarg).
+// The grammar's generated parser: asked which attribute values read back bare (grammarReads).
 import { parse as parseTag } from '@enscribejs/enscribe/parser/generated/parser';
 // The <cite> interior grammar's own writer (see ARGUMENT_INTERIORS).
 import { citeArgsSource } from '@enscribejs/enscribe/interpreter/lib/cite-items';
@@ -288,11 +288,12 @@ function genericAttrs(node) {
   if (node.id) s += ' #' + node.id;
   for (const c of node.classes ?? []) s += ' .' + c;
   for (const r of node.atRefs ?? []) s += ' @' + r;
-  for (const p of node.positional ?? []) s += ' ' + p;
+  // A positional is a word, or a bracketed list of values (`[a, b]`).
+  for (const p of node.positional ?? []) s += ' ' + (Array.isArray(p) ? `[${p.map(listItem).join(', ')}]` : p);
   for (const [k, v] of Object.entries(node.kwargs ?? {})) {
     // The gate's second home for a flag: it keeps some flags in `kwargs` as real booleans
     // (a structured child's `+corresponding`). Written as the flag it is — #477 finding F4.
-    s += typeof v === 'boolean' ? flag(k, v) : ` ${k}=${quoteKwarg(v)}`;
+    s += typeof v === 'boolean' ? flag(k, v) : ` ${k}=${kwargValue(v)}`;
   }
   for (const [k, v] of Object.entries(node.booleans ?? {})) s += flag(k, v);
   return s;
@@ -457,30 +458,39 @@ function isPipeContent(content, atBlockPosition) {
 const PHRASING_TYPES = new Set(['text', 'strong', 'emphasis', 'inlineCode', 'break']);
 
 /**
- * A kwarg value as source. Bare is the house style of canonical output
+ * An attribute value as source. Bare is the house style of canonical output
  * (`<meta type=article>`, `<list ordered start=3>`); a value is quoted only when its bare
- * spelling would not read back as itself.
+ * spelling would not read back as itself. The grammar's own parser is asked — no copy of
+ * its value rules is kept here to drift from them — and it is asked about the place the
+ * value will stand in: after `name=`, or as an item of a bracketed list with another item
+ * after it. A list item is held to the `name=` rule as well: the list-item rule alone takes
+ * spaces, `|`, `<` and `>`, which the tag finder — a stage ahead of the grammar — ends the
+ * attributes or the tag on.
  */
-function quoteKwarg(v) {
+const readsBareAfterEquals = (s) => grammarReads(`k=${s}`, 'kwargs', { k: s });
+const kwargValue = (v) => bareOrQuoted(v, readsBareAfterEquals);
+const listItem = (v) => bareOrQuoted(v, (s) => readsBareAfterEquals(s) && grammarReads(`[${s}, x]`, 'positional', [[s, 'x']]));
+
+function bareOrQuoted(v, readsBackBare) {
   const s = String(v ?? '');
   if (readsBackBare(s)) return s;
   return s.includes('"') ? `'${s}'` : `"${s}"`;
 }
 
 /**
- * Does the grammar read `name=value` back as this value? The grammar's own parser is asked —
- * no copy of its unquoted-value rule is kept here to drift from it. A value the parser
- * cannot read bare makes it throw (that is how a Peggy parser says "no"), or come back
- * cut short (`a,b` → `a`) or as some other attribute (`@fig:x` → an @ref); each is a "no".
+ * Does the grammar read the attribute `source` back as exactly `expected` in the tag-node
+ * field `field`? A spelling the parser cannot read makes it throw (that is how a Peggy
+ * parser says "no"), or come back cut short (`a,b` → `a`) or as some other attribute
+ * (`@fig:x` → an @ref); each is a "no".
  */
-function readsBackBare(value) {
+function grammarReads(source, field, expected) {
   let tag;
   try {
-    tag = parseTag(`<x k=${value}>`);
+    tag = parseTag(`<x ${source}>`);
   } catch {
     return false;
   }
-  return tag.kwargs.k === value;
+  return JSON.stringify(tag[field]) === JSON.stringify(expected);
 }
 
 /**

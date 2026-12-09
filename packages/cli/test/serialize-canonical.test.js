@@ -30,13 +30,15 @@ function findTag(node, tagname) {
 // and fails here — so a new field cannot be added without the serializer handling it or
 // this file saying why it need not.
 const ATTRIBUTE_SAMPLES = {
-  id:         '#key',
-  classes:    '.wide',
-  atRefs:     '@fig:one',
-  positional: 'python',
-  kwargs:     'width=50%',
-  booleans:   '-numbered',
+  id:         ['#key'],
+  classes:    ['.wide', '.wide .tall'],
+  atRefs:     ['@fig:one'],
+  positional: ['python', '[one, two]', 'python [one, "two, three"] last'], // a word; a bracketed list; both
+  kwargs:     ['width=50%'],
+  booleans:   ['-numbered', '+wide -numbered'],
 };
+// Every field at once: the first sample of each.
+const ALL_FIELDS_SAMPLE = Object.values(ATTRIBUTE_SAMPLES).map((samples) => samples[0]).join(' ');
 const NOT_AN_ATTRIBUTE = {
   rawArgs:     'the verbatim source text of the attributes above, kept for tags whose arguments are their own language (cite)',
   selfClosing: 'the form the tag was written in (`<tag />`), not an attribute of it',
@@ -57,22 +59,30 @@ const SIGIL_FORMS = Object.entries(TAGNAME_TO_SIGIL).map(([tagname, sigil]) => (
 const attributeBlock = (node) =>
   Object.fromEntries(Object.keys(defaultEnscribeTagAttrs()).filter((f) => !(f in NOT_AN_ATTRIBUTE)).map((f) => [f, node[f]]));
 
+/** Is the attribute field `field` of a tag node filled in? (id: not null; the others: not empty.) */
+const isSet = (node, field) => (node[field] !== null && typeof node[field] === 'object' ? Object.keys(node[field]).length > 0 : node[field] != null);
+
 function attributeFieldsSurviveEveryForm() {
   for (const field of Object.keys(defaultEnscribeTagAttrs())) {
     assert.ok(field in ATTRIBUTE_SAMPLES || field in NOT_AN_ATTRIBUTE,
       `tag-node field "${field}" is new: the serializer must write it (add a sample here) or this file must say why it is not an attribute`);
   }
   let checks = 0;
-  for (const [field, sample] of Object.entries(ATTRIBUTE_SAMPLES)) {
+  const cases = [
+    ...Object.entries(ATTRIBUTE_SAMPLES).flatMap(([field, samples]) => samples.map((sample) => ({ fields: [field], sample }))),
+    { fields: Object.keys(ATTRIBUTE_SAMPLES), sample: ALL_FIELDS_SAMPLE },
+  ];
+  for (const { fields, sample } of cases) {
     for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
       const before = findTag(liftToCanonicalMdast(source.replace('ATTRS', sample)), tagname);
       assert.ok(before, `sample source for <${tagname}> with ${sample} parses to a <${tagname}> node`);
+      for (const field of fields) assert.ok(isSet(before, field), `${sample} on <${tagname}> parses into the node's ${field} (the premise of this test)`);
       for (const target of TARGETS) {
         const written = serializeCanonical(liftToCanonicalMdast(source.replace('ATTRS', sample)), { target });
         const after = findTag(liftToCanonicalMdast(written), tagname);
         assert.ok(after, `<${tagname}> with ${sample} is still a <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
         assert.deepStrictEqual(attributeBlock(after), attributeBlock(before),
-          `${field} (${sample}) on <${tagname}> survives serializing to ${target}: ${JSON.stringify(written)}`);
+          `${fields.join(' + ')} (${sample}) on <${tagname}> survives serializing to ${target}: ${JSON.stringify(written)}`);
         checks++;
       }
     }
@@ -95,30 +105,61 @@ function flagKeptInKwargsSurvives() {
 
 // ── Attribute values: whatever the value, it reads back as itself ────────────────────────
 //
-// The serializer writes a value bare when the grammar reads the bare spelling back, and
-// quoted otherwise; it asks the grammar's parser rather than keeping a copy of its rule.
-// These values sit on both sides of that line. (Not here: a value holding a newline, or
+// A value stands in one of two places: after `name=`, or as an item of a bracketed list
+// (`[a, b]`). In each the serializer writes it bare when the grammar reads the bare spelling
+// back, and quoted otherwise; it asks the grammar's parser rather than keeping a copy of
+// its rules. The values below sit on both sides of that line, and the spelling is checked
+// too: a serializer that quoted everything would read back correctly and still be wrong
+// (bare is the house style of canonical output). (Not here: a value holding a newline, or
 // both quote characters. Quoted values have no escape, so the grammar has no spelling for
 // them at all — a grammar gap, not a serializer one.)
-const AWKWARD_VALUES = [
-  'plain', '50%', '3', 'true', 'α', 'a=b', 'a/', 'a\\b', '#sec', '.cls', './next.html',   // read back bare
-  '@fig:x', '-neg', '+pos', '[x]', 'a]b', 'a,b', 'a b', 'a|b', 'a>b', 'a<b', '',          // need quotes
-  "it's", 'say "hi"', 'https://example.org/a,b?c=d&e=f',
-];
+const AWKWARD_VALUES = {
+  bareAfterEquals: ['plain', '50%', '3', 'true', 'α', 'a=b', 'a/', 'a\\b', 'a\\', '#sec', '.cls', './next.html'],
+  quotedAfterEquals: ['@fig:x', '-neg', '+pos', '[x]', 'a]b', 'a,b', 'a b', 'a|b', 'a>b', 'a<b', '',
+    "it's", 'say "hi"', 'https://example.org/a,b?c=d&e=f'],
+};
+const ALL_AWKWARD_VALUES = Object.values(AWKWARD_VALUES).flat();
+const isQuoted = (written, value) => written.includes(`"${value}"`) || written.includes(`'${value}'`);
 
 function attributeValuesReadBack() {
-  const source = '<aside width=PLACEHOLDER | Alpha bravo.>\n';
-  for (const value of AWKWARD_VALUES) {
-    const tree = liftToCanonicalMdast(source);
-    findTag(tree, 'aside').kwargs.width = value;
-    for (const target of TARGETS) {
-      const written = serializeCanonical(tree, { target });
-      const after = findTag(liftToCanonicalMdast(written), 'aside');
-      assert.ok(after, `the tag carrying width=${JSON.stringify(value)} is still a tag after serializing to ${target}: ${JSON.stringify(written)}`);
-      assert.deepStrictEqual(attributeBlock(after), { ...attributeBlock(findTag(tree, 'aside')) },
-        `attribute value ${JSON.stringify(value)} reads back as itself after serializing to ${target}: ${JSON.stringify(written)}`);
+  let checks = 0;
+  for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
+    for (const value of ALL_AWKWARD_VALUES) {
+      const tree = liftToCanonicalMdast(source.replace('ATTRS', 'width=PLACEHOLDER'));
+      findTag(tree, tagname).kwargs.width = value;
+      for (const target of TARGETS) {
+        const written = serializeCanonical(tree, { target });
+        const after = findTag(liftToCanonicalMdast(written), tagname);
+        assert.ok(after, `the <${tagname}> carrying width=${JSON.stringify(value)} is still a tag after serializing to ${target}: ${JSON.stringify(written)}`);
+        assert.deepStrictEqual(attributeBlock(after), { ...attributeBlock(findTag(tree, tagname)) },
+          `attribute value ${JSON.stringify(value)} on <${tagname}> reads back as itself after serializing to ${target}: ${JSON.stringify(written)}`);
+        assert.strictEqual(isQuoted(written, value), AWKWARD_VALUES.quotedAfterEquals.includes(value),
+          `attribute value ${JSON.stringify(value)} is written ${AWKWARD_VALUES.quotedAfterEquals.includes(value) ? 'quoted' : 'bare'} (target ${target}): ${JSON.stringify(written)}`);
+        checks++;
+      }
     }
   }
+  return checks;
+}
+
+// The same values as the items of one bracketed list — each with an item after it, which is
+// where a bare item can go wrong (`a\` before a `,` would read as an escaped comma).
+function listItemsReadBack() {
+  const items = [...ALL_AWKWARD_VALUES, 'last'];
+  for (const { tagname, source } of [...NAMED_FORMS, ...SIGIL_FORMS]) {
+    const tree = liftToCanonicalMdast(source.replace('ATTRS', '[x]'));
+    assert.deepStrictEqual(findTag(tree, tagname).positional, [['x']], `[x] on <${tagname}> parses to one list positional (the premise of this test)`);
+    findTag(tree, tagname).positional = ['word', items];
+    for (const target of TARGETS) {
+      const written = serializeCanonical(tree, { target });
+      const after = findTag(liftToCanonicalMdast(written), tagname);
+      assert.ok(after, `the <${tagname}> carrying a bracketed list is still a tag after serializing to ${target}: ${JSON.stringify(written)}`);
+      assert.deepStrictEqual(attributeBlock(after), { ...attributeBlock(findTag(tree, tagname)) },
+        `a bracketed list reads back item for item on <${tagname}> after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+    assert.ok(serializeCanonical(tree).includes('[plain, 50%, '), `items the grammar reads bare are written bare: ${JSON.stringify(serializeCanonical(tree))}`);
+  }
+  return items.length;
 }
 
 // ── A tag whose arguments are their own language: <cite> ─────────────────────────────────
@@ -321,11 +362,13 @@ function bracketsAndPipesInTextSurvive() {
 
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
-  console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
+  console.log(`PASS: every tag-node attribute field survives every tag form (${checks} sample × form × target checks)`);
   flagKeptInKwargsSurvives();
   console.log('PASS: a flag the gate keeps in kwargs is written back as a flag');
-  attributeValuesReadBack();
-  console.log(`PASS: attribute values read back as themselves (${AWKWARD_VALUES.length} values, bare and quoted)`);
+  const valueChecks = attributeValuesReadBack();
+  console.log(`PASS: attribute values read back as themselves, bare where the grammar reads them bare (${ALL_AWKWARD_VALUES.length} values × form × target = ${valueChecks} checks)`);
+  const listItems = listItemsReadBack();
+  console.log(`PASS: a bracketed-list positional reads back item for item, in every form (${listItems} items)`);
   citeInteriorsSurvive();
   console.log('PASS: a <cite> interior survives, parsed or importer-built');
   const sigils = rawContentWithPipeSurvives();
