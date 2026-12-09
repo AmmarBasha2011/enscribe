@@ -243,6 +243,47 @@ function everyTargetIsReadInEveryStrictMode() {
   }
 }
 
+// ── Lists: the markdown idiom is used only for a list it can hold ────────────────────────
+//
+// Whatever arguments a list carries, and whatever sits next to it, the lists read back
+// after serializing are the lists that went in: same count, same kind, same start, same
+// marker, same direction, same number of items. Under the markdown target this is the
+// idiom's limit (round-trip law 6); under the other two it is the `<list>` form itself.
+function listsSurviveWhateverTheyCarry() {
+  const signature = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (node.type === 'list') {
+      out.push({ ordered: node.ordered === true, start: node.start ?? null, style: node.data?.hProperties?.style ?? null,
+        reversed: Boolean(node.data?.hProperties?.reversed), items: node.children.length });
+    }
+    for (const key of ['children', 'content']) if (Array.isArray(node[key])) node[key].forEach((child) => signature(child, out));
+    return out;
+  };
+  const items = '<li> one\n<li> two\n';
+  const sources = {
+    'plain':                 `<list>\n${items}</list>\n`,
+    'ordered':               `<list ordered>\n${items}</list>\n`,
+    'ordered start':         `<list ordered start=3>\n${items}</list>\n`,
+    'marker':                `<list marker=square>\n${items}</list>\n`,
+    'ordered marker':        `<list ordered marker=lower-roman>\n${items}</list>\n`,
+    'reversed':              `<list ordered reversed>\n${items}</list>\n`,
+    'everything':            `<list ordered marker=lower-roman start=3 reversed>\n${items}</list>\n`,
+    'two bullet lists':      `<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n`,
+    'two ordered lists':     `<list ordered>\n${items}</list>\n\n<list ordered>\n<li> three\n</list>\n`,
+    'three bullet lists':    `<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n\n<list>\n<li> four\n</list>\n`,
+    'ordered then bullets':  `<list ordered>\n${items}</list>\n\n<list>\n<li> three\n</list>\n`,
+    'lists in a tag':        `<aside>\n<list>\n${items}</list>\n\n<list>\n<li> three\n</list>\n</aside>\n`,
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    const before = signature(liftToCanonicalMdast(source));
+    for (const target of TARGETS) {
+      const written = serializeCanonical(liftToCanonicalMdast(source), { target });
+      assert.deepStrictEqual(signature(liftToCanonicalMdast(written)), before, `lists (${name}) read back the same after serializing to ${target}: ${JSON.stringify(written)}`);
+    }
+  }
+  return Object.keys(sources).length;
+}
+
 export function run_tests() {
   const checks = attributeFieldsSurviveEveryForm();
   console.log(`PASS: every tag-node attribute field survives every tag form (${checks} field × form × target checks)`);
@@ -260,4 +301,6 @@ export function run_tests() {
   console.log('PASS: error nodes are written back as their source');
   everyTargetIsReadInEveryStrictMode();
   console.log('PASS: every target is written in a register the document reads (3 strict modes × 3 targets)');
+  const lists = listsSurviveWhateverTheyCarry();
+  console.log(`PASS: lists read back the same whatever arguments and neighbours they have (${lists} shapes × 3 targets)`);
 }

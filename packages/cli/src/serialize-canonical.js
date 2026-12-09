@@ -83,21 +83,21 @@ function shortestRegisterRead(target, strictMode) {
 /** Join block-level nodes with blank lines. */
 function serializeBlocks(nodes) {
   const parts = [];
-  for (const n of nodes) {
-    const s = serializeBlock(n);
+  nodes.forEach((n, i) => {
+    const s = serializeBlock(n, nodes[i - 1]);
     if (s != null && s.length > 0) parts.push(s);
-  }
+  });
   return parts.join('\n\n');
 }
 
-function serializeBlock(node) {
+function serializeBlock(node, previousSibling) {
   switch (node.type) {
     case 'paragraph':     return serializeInline(node.children ?? []);
     case 'text':          return escapeText(node.value ?? '', false); // stray top-level text
     case 'thematicBreak': return '---';
     case 'html':          return node.value ?? '';                    // raw HTML verbatim
     case 'blockquote':    return serializeBlockquote(node);
-    case 'list':          return serializeList(node);
+    case 'list':          return serializeList(node, previousSibling);
     case 'code':          return fence(node.lang, node.value ?? '');  // native fenced code
     case 'enscribeTag':   return serializeTag(node, /* block */ true);
     case 'enscribeTagError':
@@ -312,15 +312,28 @@ function serializeBlockquote(node) {
   return `<blockquote>\n${serializeBlocks(children)}\n</blockquote>`;
 }
 
-function serializeList(node) {
-  // The `markdown` target keeps the bare `- item` / `1. item` idiom; canonical and
-  // shorthand emit the canonical `<list>` / `<li>` open-marker construct (round-trip
-  // faithful — re-parsing the output yields the same list). See notes/specs/lists.md.
-  if (TARGET === 'markdown') return serializeMarkdownList(node);
+function serializeList(node, previousSibling) {
+  const args = listArgs(node);
+  // The `markdown` target keeps the bare `- item` / `1. item` idiom — when the idiom can
+  // hold this list (round-trip law 6: a shorter form only if it reads back as the same
+  // node). Two things it cannot hold:
+  //   - `marker=` and `reversed`: the idiom has no place for them;
+  //   - a list right after a list of the same kind: markdown has no way to end one list
+  //     and begin another, so the two would read back as one.
+  // Such a list — and every list in the canonical and shorthand targets — is written as
+  // the canonical `<list>` / `<li>` open-marker construct (notes/specs/lists.md).
+  const idiomHoldsIt = args.marker === null && !args.reversed;
+  const followsItsOwnKind = previousSibling?.type === 'list' && (previousSibling.ordered === true) === args.ordered;
+  if (TARGET === 'markdown' && idiomHoldsIt && !followsItsOwnKind) return serializeMarkdownList(node);
 
-  const args = serializeListArgs(node);
+  const written = [
+    args.ordered && 'ordered',
+    args.marker !== null && `marker=${args.marker}`,
+    args.start !== null && `start=${args.start}`,
+    args.reversed && 'reversed',
+  ].filter(Boolean).map((arg) => ' ' + arg).join('');
   const items = (node.children ?? []).map(serializeListItem).join('\n');
-  return `<list${args}>\n${items}\n</list>`;
+  return `<list${written}>\n${items}\n</list>`;
 }
 
 /** Bare markdown list (`- item` / `N. item`) — the `lower --markdown` register. */
@@ -336,17 +349,17 @@ function serializeMarkdownList(node) {
   return items.join('\n');
 }
 
-/** The `<list …>` argument string: ordered, marker=, start, reversed. */
-function serializeListArgs(node) {
-  const parts = [];
+/** A list node's `<list …>` arguments: ordered, marker=, start=, reversed (null / false when absent). */
+function listArgs(node) {
   const ordered = node.ordered === true;
-  if (ordered) parts.push('ordered');
   const style = node.data?.hProperties?.style;
   const m = typeof style === 'string' && /list-style-type:\s*([\w-]+)/.exec(style);
-  if (m) parts.push(`marker=${m[1]}`);
-  if (ordered && node.start != null && node.start !== 1) parts.push(`start=${node.start}`);
-  if (ordered && node.data?.hProperties?.reversed) parts.push('reversed');
-  return parts.length ? ' ' + parts.join(' ') : '';
+  return {
+    ordered,
+    marker: m ? m[1] : null,
+    start: ordered && node.start != null && node.start !== 1 ? node.start : null,
+    reversed: ordered && Boolean(node.data?.hProperties?.reversed),
+  };
 }
 
 /**

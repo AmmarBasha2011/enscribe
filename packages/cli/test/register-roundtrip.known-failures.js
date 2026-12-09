@@ -14,7 +14,6 @@
 //
 // CLASSES: where the root of each class lives, and who owns the fix.
 export const CLASSES = {
-  S10: { root: 'packages/cli/src/serialize-canonical.js — the markdown list idiom is used for lists it cannot express', owner: '#477 (this slice)' },
   S13: { root: 'packages/cli/src/serialize-canonical.js escapeText() — < inside tag content is written \\<, which the tag finder does not read', owner: '#477 (this slice)' },
   S9: { root: 'packages/cli/src/serialize-canonical.js fence() — a fixed three-backtick fence; it exists only because fenced code is not normalized at the gate', owner: 'gate-native-blocks' },
   S11: { root: 'gate — a pipe table and a tagged <table md> are two node shapes (cells in _parsedCells vs string content); idioms.md says one', owner: 'table-one-shape' },
@@ -38,13 +37,11 @@ export const KNOWN_FAILURES = {
   'packages/enscribe/test/fixtures/document-15-bare-headings.emd': { 'lift': ['S14'], 'lower': ['S14'], 'lower --markdown': ['S14'] },
   'packages/enscribe/test/fixtures/document-27-author-structured-interface.emd': { 'lift': ['U3'], 'lower': ['U3'] },
   'packages/enscribe/test/fixtures/document-30-csv-tsv-code-handlers.emd': { 'lift': ['S13', 'S15', 'U6'], 'lower': ['S13', 'S15', 'U6'], 'lower --markdown': ['S13', 'S15', 'U6'] },
-  'packages/enscribe/test/fixtures/document-56-lists.emd': { 'lower --markdown': ['S10'] },
   'packages/enscribe/test/fixtures/document-72-dataset-consumers.emd': { 'lift': ['S13', 'S15'], 'lower': ['S13', 'S15'], 'lower --markdown': ['S13', 'S15'] },
   'packages/enscribe/test/fixtures/document-73-code-block-indentation.emd': { 'lift': ['U6'], 'lower': ['U6'], 'lower --markdown': ['U6'] },
   'packages/enscribe/test/fixtures/sweep/swp-meta.emd': { 'lift': ['U5'], 'lower': ['U5'], 'lower --markdown': ['U5'] },
   'packages/cli/test/fixtures/register-roundtrip/angle-bracket-in-tag.emd': { 'lift': ['S13'], 'lower': ['S13'], 'lower --markdown': ['S13'] },
   'packages/cli/test/fixtures/register-roundtrip/fence-in-fence.emd': { 'lift': ['S9'], 'lower': ['S9'], 'lower --markdown': ['S9'] },
-  'packages/cli/test/fixtures/register-roundtrip/list-idiom-limits.emd': { 'lower --markdown': ['S10'] },
   'packages/cli/test/fixtures/register-roundtrip/loose-list.emd': { 'lift': ['U2'], 'lower': ['U2'], 'lower --markdown': ['U2'] },
   'packages/cli/test/fixtures/register-roundtrip/unknown-tag-echo.emd': { 'lift': ['X1'], 'lower': ['X1'], 'lower --markdown': ['X1'] },
   'docs-source/authoring_guide/aside.emd': { 'lift': ['S13', 'S12', 'S15'], 'lower': ['S13', 'S12', 'S15', 'U4'], 'lower --markdown': ['S13', 'S15', 'U4'] },
